@@ -1,3 +1,4 @@
+const pth = require("path");
 const ZipEntry = require("./zipEntry");
 const Headers = require("./headers");
 const Utils = require("./util");
@@ -8,6 +9,7 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
         // "__proto__" or "constructor" must be plain data, not touch the prototype
         // chain (which otherwise crashes addFile and hides such entries)
         entryTable = Object.create(null),
+        canonicalEntryTable = Object.create(null),
         _comment = Buffer.alloc(0),
         mainHeader = new Headers.MainHeader(),
         loadedEntries = false;
@@ -58,6 +60,7 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
     function readEntries() {
         loadedEntries = true;
         entryTable = Object.create(null);
+        canonicalEntryTable = Object.create(null);
         if (mainHeader.diskEntries > (inBuffer.length - mainHeader.offset) / Utils.Constants.CENHDR) {
             throw Utils.Errors.DISK_ENTRY_TOO_LARGE();
         }
@@ -88,8 +91,25 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
                 throw Utils.Errors.DUPLICATE_ENTRY(`"${entry.entryName}"`);
             }
 
+            // Extraction canonicalizes entry names before writing them. Reject
+            // names that canonicalize to the same path even when their raw ZIP
+            // names differ (for example, "./hello.txt" and "hello.txt").
+            // Otherwise getEntry() can validate one entry while extraction
+            // writes another entry to the same destination (CVE-2026-116137).
+            const canonicalEntryName = Utils.canonical(entry.entryName);
+            const extractionPath = pth.normalize(canonicalEntryName);
+            // A trailing separator changes the lexical key but not the path
+            // written by extraction ("folder/" and "folder" share a target).
+            // Preserve a filesystem root while removing only non-root trailing
+            // separators so directory/file aliases cannot bypass this check.
+            const canonicalEntryPath = extractionPath === pth.parse(extractionPath).root ? extractionPath : extractionPath.replace(/[\\/]+$/, "");
+            if (canonicalEntryPath in canonicalEntryTable) {
+                throw Utils.Errors.DUPLICATE_ENTRY(`"${entry.entryName}"`);
+            }
+
             entryList[i] = entry;
             entryTable[entry.entryName] = entry;
+            canonicalEntryTable[canonicalEntryPath] = entry;
         }
         temporary.clear();
         makeTemporaryFolders();
