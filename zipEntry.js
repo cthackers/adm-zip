@@ -109,7 +109,7 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
                 data = Buffer.alloc(compressedData.length);
                 compressedData.copy(data);
                 if (!crc32OK(data)) {
-                    if (async && callback) callback(data, Utils.Errors.BAD_CRC()); //si added error
+                    if (async && callback) return callback(data, Utils.Errors.BAD_CRC()); //si added error
                     throw Utils.Errors.BAD_CRC();
                 } else {
                     //si added otherwise did not seem to return data.
@@ -144,7 +144,7 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
                 }
                 break;
             default:
-                if (async && callback) callback(Buffer.alloc(0), Utils.Errors.UNKNOWN_METHOD());
+                if (async && callback) return callback(Buffer.alloc(0), Utils.Errors.UNKNOWN_METHOD());
                 throw Utils.Errors.UNKNOWN_METHOD();
         }
     }
