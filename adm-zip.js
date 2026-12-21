@@ -56,7 +56,15 @@ module.exports = function (/**String*/ input, /** object */ options) {
         dirEntries
             .filter((d) => d.attr)
             .sort((a, b) => b.path.length - a.path.length)
-            .forEach((d) => filetools.fs.chmodSync(d.path, d.attr));
+            .forEach((d) => {
+                // A directory swapped for a symbolic link after extraction
+                // must not chmod() the link target outside the destination.
+                try {
+                    if (!filetools.fs.lstatSync(d.path).isSymbolicLink()) {
+                        filetools.fs.chmodSync(d.path, d.attr);
+                    }
+                } catch (e) {}
+            });
     };
 
     if (typeof opts.decoder !== "object" || typeof opts.decoder.encode !== "function" || typeof opts.decoder.decode !== "function") {
@@ -98,7 +106,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
     function fixPath(zipPath) {
         const { join, normalize, sep } = pth.posix;
         // convert windows file separators and normalize
-        return join(pth.isAbsolute(zipPath) ? "/": '.',  normalize(sep + zipPath.split("\\").join(sep) + sep));
+        return join(pth.isAbsolute(zipPath) ? "/" : '.', normalize(sep + zipPath.split("\\").join(sep) + sep));
     }
 
     function filenameFilter(filterfn) {
@@ -724,7 +732,12 @@ module.exports = function (/**String*/ input, /** object */ options) {
                     filetools.assertPathSafe(targetPath, childName);
                     // The reverse operation for attr depend on method addFile()
                     const fileAttr = keepOriginalPermission ? child.header.fileAttr : undefined;
-                    filetools.writeFileTo(childName, content, overwrite, fileAttr);
+                    filetools.writeFileTo(childName, content, overwrite, fileAttr, {
+                        noFollow: true,
+                        validate: function () {
+                            filetools.assertPathSafe(targetPath, childName);
+                        }
+                    });
                 });
                 return true;
             }
@@ -740,7 +753,12 @@ module.exports = function (/**String*/ input, /** object */ options) {
             }
             // The reverse operation for attr depend on method addFile()
             const fileAttr = keepOriginalPermission ? entry.header.fileAttr : undefined;
-            filetools.writeFileTo(target, content, overwrite, fileAttr);
+            filetools.writeFileTo(target, content, overwrite, fileAttr, {
+                noFollow: true,
+                validate: function () {
+                    filetools.assertPathSafe(targetPath, target);
+                }
+            });
 
             return true;
         },
@@ -805,7 +823,12 @@ module.exports = function (/**String*/ input, /** object */ options) {
                 }
                 // The reverse operation for attr depend on method addFile()
                 const fileAttr = keepOriginalPermission ? entry.header.fileAttr : undefined;
-                filetools.writeFileTo(entryName, content, overwrite, fileAttr);
+                filetools.writeFileTo(entryName, content, overwrite, fileAttr, {
+                    noFollow: true,
+                    validate: function () {
+                        filetools.assertPathSafe(targetPath, entryName);
+                    }
+                });
                 try {
                     // best-effort: an invalid date in the archive or a filesystem that
                     // rejects utimes must not fail extraction of already-written content (issue #379)
@@ -924,16 +947,28 @@ module.exports = function (/**String*/ input, /** object */ options) {
                             } else {
                                 // The reverse operation for attr depend on method addFile()
                                 const fileAttr = keepOriginalPermission ? entry.header.fileAttr : undefined;
-                                filetools.writeFileToAsync(filePath, content, overwrite, fileAttr, function (succ) {
-                                    if (!succ) {
-                                        return next(getError("Unable to write file", filePath));
+                                filetools.writeFileToAsync(
+                                    filePath,
+                                    content,
+                                    overwrite,
+                                    fileAttr,
+                                    {
+                                        noFollow: true,
+                                        validate: function () {
+                                            filetools.assertPathSafe(targetPath, filePath);
+                                        }
+                                    },
+                                    function (succ, writeErr) {
+                                        if (!succ) {
+                                            return next(writeErr || getError("Unable to write file", filePath));
+                                        }
+                                        filetools.fs.utimes(filePath, entry.header.time, entry.header.time, function () {
+                                            // best-effort: a utimes failure must not abort extraction
+                                            // of already-written content (issue #379)
+                                            next();
+                                        });
                                     }
-                                    filetools.fs.utimes(filePath, entry.header.time, entry.header.time, function () {
-                                        // best-effort: a utimes failure must not abort extraction
-                                        // of already-written content (issue #379)
-                                        next();
-                                    });
-                                });
+                                );
                             }
                         });
                     }
