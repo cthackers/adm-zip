@@ -62,7 +62,28 @@ Utils.prototype.makeDir = function (/*String*/ folder) {
     mkdirSync(folder);
 };
 
-Utils.prototype.writeFileTo = function (/*String*/ path, /*Buffer*/ content, /*Boolean*/ overwrite, /*Number*/ attr) {
+// Flags for extraction writes. O_NOFOLLOW makes the final path
+// component atomic: if it is swapped for a symbolic link after the
+// path was validated, open() fails with ELOOP instead of following
+// the link outside the extraction directory (TOCTOU). O_EXCL makes
+// overwrite=false atomic for the same reason. Platforms without
+// O_NOFOLLOW (Windows) fall back to caller re-validation.
+function extractionWriteFlags(overwrite) {
+    const constants = fsystem.constants || {};
+    let flags = constants.O_WRONLY | constants.O_CREAT | (overwrite ? constants.O_TRUNC : constants.O_EXCL);
+    if (constants.O_NOFOLLOW) flags |= constants.O_NOFOLLOW;
+    return flags;
+}
+
+function readOnlyNoFollowFlags() {
+    const constants = fsystem.constants || {};
+    let flags = constants.O_RDONLY;
+    if (constants.O_NOFOLLOW) flags |= constants.O_NOFOLLOW;
+    return flags;
+}
+
+Utils.prototype.writeFileTo = function (/*String*/ path, /*Buffer*/ content, /*Boolean*/ overwrite, /*Number*/ attr, /*Object*/ options) {
+    const noFollow = !!(options && options.noFollow);
     const self = this;
     if (self.fs.existsSync(path)) {
         if (!overwrite) return false; // cannot overwrite
@@ -77,25 +98,56 @@ Utils.prototype.writeFileTo = function (/*String*/ path, /*Buffer*/ content, /*B
         self.makeDir(folder);
     }
 
+    // Re-validate after creating parent directories and immediately
+    // before opening the file: a path checked earlier (for example
+    // before decompressing an entry) may have been swapped for a
+    // symbolic link in the meantime (TOCTOU).
+    if (options && options.validate) options.validate();
     var fd;
     try {
-        fd = self.fs.openSync(path, "w", 0o666); // 0666
+        fd = self.fs.openSync(path, noFollow ? extractionWriteFlags(overwrite) : "w", 0o666); // 0666
     } catch (e) {
-        self.fs.chmodSync(path, 0o666);
-        fd = self.fs.openSync(path, "w", 0o666);
+        if (noFollow && e.code === "ELOOP") {
+            throw new Error("Refusing to extract through symbolic link: " + path);
+        }
+        if (noFollow && !overwrite && e.code === "EEXIST") {
+            // Created between the existence check above and open():
+            // keep the existing file instead of truncating it.
+            return false;
+        }
+        if (noFollow && self.fs.fchmodSync && (e.code === "EACCES" || e.code === "EPERM")) {
+            // Make a read-only file writable through a no-follow fd
+            // rather than chmod()ing the path, which would follow a
+            // symbolic link swapped in after validation.
+            const readFd = self.fs.openSync(path, readOnlyNoFollowFlags());
+            try {
+                self.fs.fchmodSync(readFd, 0o666);
+            } finally {
+                self.fs.closeSync(readFd);
+            }
+        } else {
+            self.fs.chmodSync(path, 0o666);
+        }
+        fd = self.fs.openSync(path, noFollow ? extractionWriteFlags(overwrite) : "w", 0o666);
     }
     if (fd) {
         try {
             self.fs.writeSync(fd, content, 0, content.length, 0);
+            if (noFollow && self.fs.fchmodSync) self.fs.fchmodSync(fd, attr || 0o666);
         } finally {
             self.fs.closeSync(fd);
         }
     }
-    self.fs.chmodSync(path, attr || 0o666);
+    if (!noFollow) self.fs.chmodSync(path, attr || 0o666);
     return true;
 };
 
-Utils.prototype.writeFileToAsync = function (/*String*/ path, /*Buffer*/ content, /*Boolean*/ overwrite, /*Number*/ attr, /*Function*/ callback) {
+Utils.prototype.writeFileToAsync = function (/*String*/ path, /*Buffer*/ content, /*Boolean*/ overwrite, /*Number*/ attr, /*Object*/ options, /*Function*/ callback) {
+    if (typeof options === "function") {
+        callback = options;
+        options = undefined;
+    }
+    const noFollow = !!(options && options.noFollow);
     if (typeof attr === "function") {
         callback = attr;
         attr = undefined;
@@ -124,11 +176,29 @@ Utils.prototype.writeFileToAsync = function (/*String*/ path, /*Buffer*/ content
                 }
 
                 // write the content to an open descriptor, then apply the attributes
+                // Re-validate after creating parent directories and immediately
+                // before opening the file: a path checked earlier (for example
+                // before decompressing an entry) may have been swapped for a
+                // symbolic link in the meantime (TOCTOU).
+                try {
+                    if (options && options.validate) options.validate();
+                } catch (e) {
+                    callback(false, e);
+                    return;
+                }
                 const writeToFd = function (fd) {
                     self.fs.write(fd, content, 0, content.length, 0, function (writeErr) {
+                        if (!writeErr && noFollow && self.fs.fchmodSync) {
+                            try {
+                                self.fs.fchmodSync(fd, attr || 0o666);
+                            } catch (chmodErr) {
+                                writeErr = chmodErr;
+                            }
+                        }
                         self.fs.close(fd, function () {
                             // surface write failures instead of silently reporting success (issue #402)
                             if (writeErr) return callback(false);
+                            if (noFollow) return callback(true);
                             self.fs.chmod(path, attr || 0o666, function () {
                                 callback(true);
                             });
@@ -136,11 +206,39 @@ Utils.prototype.writeFileToAsync = function (/*String*/ path, /*Buffer*/ content
                     });
                 };
 
-                self.fs.open(path, "w", 0o666, function (err, fd) {
+                self.fs.open(path, noFollow ? extractionWriteFlags(overwrite) : "w", 0o666, function (err, fd) {
+                    if (err && noFollow && err.code === "ELOOP") {
+                        return callback(false, new Error("Refusing to extract through symbolic link: " + path));
+                    }
+                    if (err && noFollow && !overwrite && err.code === "EEXIST") {
+                        // Created between the existence check above and open():
+                        // keep the existing file instead of truncating it.
+                        return callback(false);
+                    }
                     if (err) {
                         // the target may exist but be read-only: make it writable and retry once
+                        if (noFollow && self.fs.fchmodSync) {
+                            // Make a read-only file writable through a no-follow fd
+                            // rather than chmod()ing the path, which would follow a
+                            // symbolic link swapped in after validation.
+                            try {
+                                const readFd = self.fs.openSync(path, readOnlyNoFollowFlags());
+                                try {
+                                    self.fs.fchmodSync(readFd, 0o666);
+                                } finally {
+                                    self.fs.closeSync(readFd);
+                                }
+                            } catch (e) {
+                                return callback(false, e);
+                            }
+                            self.fs.open(path, extractionWriteFlags(overwrite), 0o666, function (retryErr, fd) {
+                                if (retryErr || fd === undefined) return callback(false, retryErr);
+                                writeToFd(fd);
+                            });
+                            return;
+                        }
                         self.fs.chmod(path, 0o666, function () {
-                            self.fs.open(path, "w", 0o666, function (retryErr, fd) {
+                            self.fs.open(path, noFollow ? extractionWriteFlags(overwrite) : "w", 0o666, function (retryErr, fd) {
                                 // Previously the retry error was ignored and an undefined fd was
                                 // passed to fs.write, throwing an uncaught ERR_INVALID_ARG_TYPE that
                                 // crashed the process (issues #470, #459, #402). Report failure instead.
