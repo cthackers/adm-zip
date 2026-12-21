@@ -170,14 +170,14 @@ describe("extract TOCTOU (symbolic link swap after validation)", function () {
                     done(e);
                 }
             });
-        });
+            });
     
         it("extractEntryTo with overwrite=false keeps a file created after validation", function () {
             const zip = makeZip();
             stubEntryGetData(zip.getEntry("sub/file.txt"), function () {
                 fs.writeFileSync(path.join(dest, "sub", "file.txt"), "keep me");
             });
-            zip.extractEntryTo("sub/file.txt", dest, true, false);
+            expect(function () { zip.extractEntryTo("sub/file.txt", dest, true, false); }).to.throw(/already exists/);
             expect(fs.readFileSync(path.join(dest, "sub", "file.txt"), "utf8")).to.equal("keep me");
         });
     
