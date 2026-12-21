@@ -113,3 +113,102 @@ describe("extract TOCTOU (symbolic link swap after validation)", function () {
         expect(fs.readFileSync(path.join(dest, "sub", "file.txt"), "utf8")).to.equal("pwned");
     });
 });
+
+
+    function stubEntryGetData(entry, during) {
+        const getData = entry.getData.bind(entry);
+        entry.getData = function () {
+            during();
+            return getData();
+        };
+    }
+
+    function stubEntryGetDataAsync(entry, during) {
+        const getDataAsync = entry.getDataAsync.bind(entry);
+        entry.getDataAsync = function (callback) {
+            getDataAsync(function (data, err) {
+                during();
+                callback(data, err);
+            });
+        };
+    }
+
+    function linkFinalComponent() {
+        fs.symlinkSync(path.join(outside, "file.txt"), path.join(dest, "sub", "file.txt"));
+    }
+
+    it("extractEntryTo re-validates a parent directory swapped during decompression", function () {
+        if (process.platform === "win32") this.skip();
+        const zip = makeZip();
+        stubEntryGetData(zip.getEntry("sub/file.txt"), swapSubDirForSymlink);
+        expect(function () {
+            zip.extractEntryTo("sub/file.txt", dest, true, true);
+        }).to.throw(/file in the way/);
+        expect(outsideContent()).to.equal("original");
+    });
+
+    it("extractAllTo does not follow a final-component symlink swapped in during decompression", function () {
+        if (process.platform === "win32") this.skip();
+        const zip = makeZip();
+        stubEntryGetData(zip.getEntry("sub/file.txt"), linkFinalComponent);
+        expect(function () {
+            zip.extractAllTo(dest, true);
+        }).to.throw(/file in the way|symbolic link/);
+        expect(outsideContent()).to.equal("original");
+    });
+
+    it("extractAllToAsync does not follow a final-component symlink swapped in during decompression", function (done) {
+        if (process.platform === "win32") return this.skip();
+        const zip = makeZip();
+        stubEntryGetDataAsync(zip.getEntry("sub/file.txt"), linkFinalComponent);
+        zip.extractAllToAsync(dest, true, false, function (err) {
+            try {
+                expect(err).to.be.an("error");
+                expect(outsideContent()).to.equal("original");
+                done();
+            } catch (e) {
+                done(e);
+            }
+        });
+    });
+
+    it("extractEntryTo with overwrite=false keeps a file created after validation", function () {
+        const zip = makeZip();
+        stubEntryGetData(zip.getEntry("sub/file.txt"), function () {
+            fs.writeFileSync(path.join(dest, "sub", "file.txt"), "keep me");
+        });
+        zip.extractEntryTo("sub/file.txt", dest, true, false);
+        expect(fs.readFileSync(path.join(dest, "sub", "file.txt"), "utf8")).to.equal("keep me");
+    });
+
+    it("extractAllToAsync still extracts normally when nothing is swapped", function (done) {
+        const zip = makeZip();
+        zip.extractAllToAsync(dest, true, false, function (err) {
+            try {
+                expect(err).to.not.exist;
+                expect(fs.readFileSync(path.join(dest, "sub", "file.txt"), "utf8")).to.equal("pwned");
+                done();
+            } catch (e) {
+                done(e);
+            }
+        });
+    });
+
+    it("extractAllTo with overwrite=true truncates a longer file created after validation", function () {
+        const zip = makeZip();
+        stubEntryGetData(zip.getEntry("sub/file.txt"), function () {
+            fs.writeFileSync(path.join(dest, "sub", "file.txt"), "a much longer previous content");
+        });
+        zip.extractAllTo(dest, true);
+        expect(fs.readFileSync(path.join(dest, "sub", "file.txt"), "utf8")).to.equal("pwned");
+    });
+
+    it("extractAllTo with overwrite=true replaces an existing read-only file", function () {
+        if (process.platform === "win32") this.skip();
+        const target = path.join(dest, "sub", "file.txt");
+        fs.writeFileSync(target, "read-only original");
+        fs.chmodSync(target, 0o444);
+        const zip = makeZip();
+        zip.extractAllTo(dest, true);
+        expect(fs.readFileSync(target, "utf8")).to.equal("pwned");
+    });
