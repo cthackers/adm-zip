@@ -41,22 +41,41 @@ Utils.prototype.makeDir = function (/*String*/ folder) {
 
     // Sync - make directories tree
     function mkdirSync(/*String*/ fpath) {
-        let resolvedPath = fpath.split(self.sep)[0];
-        fpath.split(self.sep).forEach(function (name) {
-            if (!name || name.substr(-1, 1) === ":") return;
-            resolvedPath += self.sep + name;
-            var stat;
-            try {
-                stat = self.fs.statSync(resolvedPath);
-            } catch (e) {
-                if (e.message && e.message.startsWith('ENOENT')) {
-                    self.fs.mkdirSync(resolvedPath);
+        if (!fpath) return;
+        const pathMod = self.sep === "\\" ? pth.win32 : pth.posix;
+        const normalized = pathMod.normalize(fpath);
+        const { root } = pathMod.parse(normalized);
+        let resolvedPath = root;
+
+        // Walk segments strictly after the platform root (POSIX "/", Windows
+        // drive letters like "C:\\" or "C:", and UNC shares like "\\\\server\\share\\").
+        // Previously this skipped any segment ending in ":" to ignore Windows
+        // drive letters, which dropped valid POSIX directory names ending in ":"
+        // (issue #409) and duplicated the first segment of relative paths.
+        normalized
+            .slice(root.length)
+            .split(self.sep)
+            .forEach(function (name) {
+                if (!name || name === ".") return;
+                if (!resolvedPath) {
+                    resolvedPath = name;
+                } else if (resolvedPath === root) {
+                    resolvedPath += name;
                 } else {
-                    throw e;
+                    resolvedPath += self.sep + name;
                 }
-            }
-            if (stat && stat.isFile()) throw Errors.FILE_IN_THE_WAY(`"${resolvedPath}"`);
-        });
+                var stat;
+                try {
+                    stat = self.fs.statSync(resolvedPath);
+                } catch (e) {
+                    if (e.code === "ENOENT" || (e.message && e.message.startsWith("ENOENT"))) {
+                        self.fs.mkdirSync(resolvedPath);
+                    } else {
+                        throw e;
+                    }
+                }
+                if (stat && stat.isFile()) throw Errors.FILE_IN_THE_WAY(`"${resolvedPath}"`);
+            });
     }
 
     mkdirSync(folder);
