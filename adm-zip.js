@@ -228,7 +228,6 @@ module.exports = function (/**String*/ input, /** object */ options) {
          * @returns {void}
          */
         deleteFile: function (entry, withsubfolders = true) {
-            // @TODO: test deleteFile
             var item = getEntry(entry);
             if (item) {
                 _zip.deleteFile(item.entryName, withsubfolders);
@@ -242,7 +241,6 @@ module.exports = function (/**String*/ input, /** object */ options) {
          * @returns {void}
          */
         deleteEntry: function (entry) {
-            // @TODO: test deleteEntry
             var item = getEntry(entry);
             if (item) {
                 _zip.deleteEntry(item.entryName);
@@ -255,7 +253,6 @@ module.exports = function (/**String*/ input, /** object */ options) {
          * @param {string} comment
          */
         addZipComment: function (comment) {
-            // @TODO: test addZipComment
             _zip.comment = comment;
         },
 

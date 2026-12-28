@@ -315,11 +315,12 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
             return decodeText(_comment, isDosComment);
         },
         set comment(val) {
-            _comment = Utils.toBuffer(val, decoder.encode);
+            const comment = Utils.toBuffer(val, decoder.encode);
+            if (comment.length > 0xffff) throw Utils.Errors.COMMENT_TOO_LONG();
+            _comment = comment;
             isDosComment = isDosText(val);
             if (typeof val === "string" && isDosName) this.entryName = this.entryName;
             _centralHeader.commentLength = _comment.length;
-            if (_comment.length > 0xffff) throw Utils.Errors.COMMENT_TOO_LONG();
         },
 
         get name() {

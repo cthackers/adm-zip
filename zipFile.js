@@ -295,7 +295,9 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
             return decoder.decode(_comment);
         },
         set comment(val) {
-            _comment = Utils.toBuffer(val, decoder.encode);
+            const comment = Utils.toBuffer(val, decoder.encode);
+            if (comment.length > 0xffff) throw Utils.Errors.COMMENT_TOO_LONG();
+            _comment = comment;
             mainHeader.commentLength = _comment.length;
         },
 
