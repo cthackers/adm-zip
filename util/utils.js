@@ -506,12 +506,15 @@ Utils.sanitize = function (/*string*/ prefix, /*string*/ name) {
     return pth.normalize(pth.join(prefix, pth.basename(name)));
 };
 
-// converts buffer, Uint8Array, string types to buffer
-Utils.toBuffer = function toBuffer(/*buffer, Uint8Array, string*/ input, /* function */ encoder) {
+// converts buffer, Uint8Array, ArrayBuffer, string types to buffer
+Utils.toBuffer = function toBuffer(/*buffer, Uint8Array, ArrayBuffer, string*/ input, /* function */ encoder) {
     if (Buffer.isBuffer(input)) {
         return input;
     } else if (input instanceof Uint8Array) {
         return Buffer.from(input);
+    } else if (input instanceof ArrayBuffer) {
+        // through a Uint8Array to copy the data, Buffer.from(input) would share it
+        return Buffer.from(new Uint8Array(input));
     } else {
         // expect string all other values are invalid and return empty buffer
         return typeof input === "string" ? encoder(input) : Buffer.alloc(0);

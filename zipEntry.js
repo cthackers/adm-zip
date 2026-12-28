@@ -357,7 +357,7 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
             if (!_isDirectory && uncompressedData.length) {
                 _centralHeader.size = uncompressedData.length;
                 _centralHeader.method = Utils.Constants.DEFLATED;
-                _centralHeader.crc = Utils.crc32(value);
+                _centralHeader.crc = Utils.crc32(uncompressedData);
                 _centralHeader.changed = true;
             } else {
                 // folders and blank files should be stored
