@@ -127,11 +127,33 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
         return end > directoryEnd || (end < directoryEnd && hasSignature(end, Utils.Constants.CENSIG));
     }
 
+    // Data in front of the archive makes all positions in it too small. The size of the
+    // central directory tells where it really starts. Only used when there is nothing at
+    // the given offset, so an archive that is fine is never read in another way.
+    function getLeadingBytes() {
+        const { diskEntries, size, offset } = mainHeader;
+        const { CENSIG } = Utils.Constants;
+        const start = directoryEnd - size;
+        if (diskEntries === 0 || start <= offset || hasSignature(offset, CENSIG) || !hasSignature(start, CENSIG)) return 0;
+        return start - offset;
+    }
+
+    // Tools that do not correct the positions must not find other files
+    function correctOffsets(/*Number*/ leadingBytes, /*Number*/ end) {
+        const { LOCSIG } = Utils.Constants;
+        if (end !== directoryEnd) throw Utils.Errors.AMBIGUOUS_DIRECTORY();
+        for (const { header } of entryList) {
+            if (hasSignature(header.offset, LOCSIG)) throw Utils.Errors.AMBIGUOUS_DIRECTORY();
+            if (!hasSignature(header.offset + leadingBytes, LOCSIG)) throw Utils.Errors.INVALID_CEN();
+            header.offset += leadingBytes;
+        }
+    }
+
     // Entries that share their data unpack to far more than a compressed file of that size
     // could contain. The central directory is not available for data either.
-    function rejectOverlaps(/*Number*/ directoryStop) {
+    function rejectOverlaps(/*Number*/ directoryStart, /*Number*/ directoryStop) {
         const { LOCSIG, LOCHDR, LOCNAM, LOCEXT } = Utils.Constants;
-        const ranges = [{ start: mainHeader.offset, stop: directoryStop, entry: null }];
+        const ranges = [{ start: directoryStart, stop: directoryStop, entry: null }];
         for (const entry of entryList) {
             const start = entry.header.offset;
             // reading such an entry fails, the others are still usable
@@ -158,7 +180,9 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
         const files = new Set();
         let unpackedSize = 0;
         unusualNames.clear();
-        var index = mainHeader.offset; // offset of first CEN header
+        const leadingBytes = getLeadingBytes();
+        const directoryStart = mainHeader.offset + leadingBytes;
+        var index = directoryStart; // offset of first CEN header
         for (var i = 0; i < entryList.length; i++) {
             var tmp = index,
                 entry = new ZipEntry(opts, inBuffer);
@@ -201,7 +225,8 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
             entryTable[name] = entry;
         }
         if (hasAmbiguousEnd(index)) throw Utils.Errors.AMBIGUOUS_DIRECTORY();
-        if (isUntrusted) rejectOverlaps(index);
+        if (leadingBytes) correctOffsets(leadingBytes, index);
+        if (isUntrusted) rejectOverlaps(directoryStart, index);
         isUntrusted = false;
         implicitFolders.clear();
         deletedFolders.clear();
