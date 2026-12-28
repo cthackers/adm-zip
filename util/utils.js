@@ -379,6 +379,19 @@ Utils.methodToString = function (/*Number*/ method) {
     }
 };
 
+// Same result as pth.posix.normalize("/" + path) with windows separators converted, but
+// in linear time: normalize needs quadratic time for names with many ".." elements
+function resolveName(/*string*/ path) {
+    const parts = [];
+    const elements = path.split(/[\\/]/);
+    for (const element of elements) {
+        if (element === "..") parts.pop();
+        else if (element && element !== ".") parts.push(element);
+    }
+    const isFolder = parts.length && elements[elements.length - 1] === "";
+    return "/" + parts.join("/") + (isFolder ? "/" : "");
+}
+
 /**
  * removes ".." style path elements
  * @param {string} path - fixable path
@@ -387,7 +400,7 @@ Utils.methodToString = function (/*Number*/ method) {
 Utils.canonical = function (/*string*/ path) {
     if (!path) return "";
     // trick normalize think path is absolute
-    const safeSuffix = pth.posix.normalize("/" + path.split("\\").join("/"));
+    const safeSuffix = resolveName(path);
     return pth.join(".", safeSuffix);
 };
 
@@ -400,7 +413,7 @@ Utils.canonical = function (/*string*/ path) {
 Utils.zipnamefix = function (path) {
     if (!path) return "";
     // trick normalize think path is absolute
-    const safeSuffix = pth.posix.normalize("/" + path.split("\\").join("/"));
+    const safeSuffix = resolveName(path);
     return pth.posix.join(".", safeSuffix);
 };
 

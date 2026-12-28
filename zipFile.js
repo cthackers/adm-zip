@@ -19,6 +19,7 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
     const deletedFolders = new Set();
     let loadedNames = []; // entry names as read from the archive
     let loadedNamesSorted = false;
+    const unusualNames = new Map(); // files like "./a.txt", by the name they are extracted to
 
     // assign options
     const opts = options;
@@ -85,12 +86,13 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
     }
 
     function readEntries() {
-        loadedEntries = true;
         entryTable = Object.create(null);
         if (mainHeader.diskEntries > (inBuffer.length - mainHeader.offset) / Utils.Constants.CENHDR) {
             throw Utils.Errors.DISK_ENTRY_TOO_LARGE();
         }
         entryList = new Array(mainHeader.diskEntries); // total number of entries
+        const files = new Set();
+        unusualNames.clear();
         var index = mainHeader.offset; // offset of first CEN header
         for (var i = 0; i < entryList.length; i++) {
             var tmp = index,
@@ -107,23 +109,31 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
 
             index += entry.header.centralHeaderSize;
 
-            // Reject archives that declare the same entry name twice. adm-zip keeps
-            // every entry in entryList but only the last in entryTable, so getEntry()
-            // (table) and extractAllTo() (list) could resolve one name to different
-            // content: an app that validates entry bytes via getEntry() before
-            // extracting could approve one file while a different one lands on disk
-            // (GHSA-p634-w6r4-rjp2). Fail closed on the ambiguity.
-            if (entry.entryName in entryTable) {
-                throw Utils.Errors.DUPLICATE_ENTRY(`"${entry.entryName}"`);
+            // Reject archives with two entries for the same file. getEntry() finds
+            // entries by name while extractAllTo() writes all of them, so an app that
+            // validates an entry before extracting could approve one content while a
+            // different one lands on disk (GHSA-p634-w6r4-rjp2). Compare the names the
+            // way extraction resolves them, "./a" and "x/../a" are both written to "a".
+            const name = entry.entryName;
+            const resolved = entry.isDirectory ? name : Utils.zipnamefix(name);
+            if (name in entryTable || files.has(resolved)) {
+                throw Utils.Errors.DUPLICATE_ENTRY(`"${name}"`);
+            }
+            if (!entry.isDirectory) {
+                files.add(resolved);
+                if (resolved !== name) unusualNames.set(resolved, name);
             }
 
             entryList[i] = entry;
-            entryTable[entry.entryName] = entry;
+            entryTable[name] = entry;
         }
         implicitFolders.clear();
         deletedFolders.clear();
         loadedNames = Object.keys(entryTable);
         loadedNamesSorted = false;
+        // only now: after an error the next access has to fail again instead of using
+        // the entries that were read so far
+        loadedEntries = true;
     }
 
     function readMainHeader(/*Boolean*/ readNow) {
@@ -244,6 +254,8 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
             if (!loadedEntries) {
                 readEntries();
             }
+            // replace an entry for the same file, the saved archive would be rejected
+            if (unusualNames.has(entry.entryName)) this.deleteEntry(unusualNames.get(entry.entryName));
             entryList.push(entry);
             entryTable[entry.entryName] = entry;
             mainHeader.totalEntries = entryList.length;
