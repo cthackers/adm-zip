@@ -263,8 +263,7 @@ module.exports = function (/*Utils*/ filetools) {
             const fd = openFile(root, path, overwrite);
             if (fd === null) return false;
             try {
-                let written = 0;
-                while (written < content.length) written += fs.writeSync(fd, content, written, content.length - written, written);
+                filetools.writeContent(fd, content);
                 if (mode) fs.fchmodSync(fd, mode);
                 setTime(fd, time);
             } finally {
@@ -287,10 +286,8 @@ module.exports = function (/*Utils*/ filetools) {
             if (fd === null) return callback(false);
 
             const finish = (success) => fs.close(fd, () => callback(success));
-            const write = (written) => {
-                if (written < content.length) {
-                    return fs.write(fd, content, written, content.length - written, written, (err, count) => (err ? finish(false) : write(written + count)));
-                }
+            filetools.writeContentAsync(fd, content, (err) => {
+                if (err) return finish(false);
                 try {
                     if (mode) fs.fchmodSync(fd, mode);
                 } catch (err) {
@@ -298,8 +295,7 @@ module.exports = function (/*Utils*/ filetools) {
                 }
                 setTime(fd, time);
                 finish(true);
-            };
-            write(0);
+            });
         }
     };
 };
