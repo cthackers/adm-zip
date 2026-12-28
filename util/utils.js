@@ -549,7 +549,8 @@ Utils.fromDate2DOS = function (val) {
         date = (((val.getFullYear() - 1980) & 0x7f) << 9) | ((val.getMonth() + 1) << 5) | val.getDate();
         time = (val.getHours() << 11) | (val.getMinutes() << 5) | (val.getSeconds() >> 1);
     }
-    return (date << 16) | time;
+    // unsigned, years from 2044 on use the highest bit
+    return ((date << 16) | time) >>> 0;
 };
 
 Utils.isWin = isWin; // Do we have windows system

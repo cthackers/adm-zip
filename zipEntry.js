@@ -32,6 +32,8 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
         return isDos ? decoder.decodeCP437(data) : decoder.decode(data);
     }
 
+    const badCRC = () => Utils.Errors.BAD_CRC(`"${decodeText(_entryName, isDosName)}"`);
+
     function getCompressedDataFromZip() {
         //if (!input || !Buffer.isBuffer(input)) {
         if (!input || !(input instanceof Uint8Array)) {
@@ -126,10 +128,10 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
                 compressedData.copy(data);
                 if (!crc32OK(data)) {
                     if (async && callback) {
-                        callback(data, Utils.Errors.BAD_CRC());
+                        callback(data, badCRC());
                         return data;
                     }
-                    throw Utils.Errors.BAD_CRC();
+                    throw badCRC();
                 } else {
                     //si added otherwise did not seem to return data.
                     if (async && callback) callback(data);
@@ -144,7 +146,7 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
                 if (!async) {
                     data = inflater.inflate();
                     if (!crc32OK(data)) {
-                        throw Utils.Errors.BAD_CRC(`"${decodeText(_entryName, isDosName)}"`);
+                        throw badCRC();
                     }
                     return data;
                 } else {
@@ -155,7 +157,7 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
                             // the empty placeholder buffer against the CRC
                             callback(Buffer.alloc(0), err);
                         } else if (!crc32OK(result)) {
-                            callback(result, Utils.Errors.BAD_CRC()); //si added error
+                            callback(result, badCRC()); //si added error
                         } else {
                             callback(result);
                         }

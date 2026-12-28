@@ -15,8 +15,8 @@ declare namespace AdmZip {
         fs: unknown | null;
         /** Filename used by `writeZip`/`writeZipPromise` when none is supplied. */
         filename?: string;
-        /** Raw zip buffer to load (alternative to passing a Buffer as the first argument). */
-        input?: Buffer;
+        /** Raw zip data to load (alternative to passing it as the first argument). */
+        input?: Buffer | Uint8Array | ArrayBuffer;
         /**
          * Refuse to read an archive whose files are larger than this in total when unpacked,
          * in bytes. Default: no limit. Set it when opening archives you don't trust.
@@ -106,10 +106,10 @@ declare namespace AdmZip {
 
 declare class AdmZip {
     /**
-     * @param fileNameOrRawData Path to a zip file, a Buffer with zip data, or an options object.
+     * @param fileNameOrRawData Path to a zip file, a Buffer, Uint8Array or ArrayBuffer with zip data, or an options object.
      * @param options Additional options.
      */
-    constructor(fileNameOrRawData?: string | Buffer, options?: Partial<AdmZip.InitOptions>);
+    constructor(fileNameOrRawData?: string | Buffer | Uint8Array | ArrayBuffer, options?: Partial<AdmZip.InitOptions>);
     constructor(options?: Partial<AdmZip.InitOptions>);
 
     /** Extract an entry and return its content as a Buffer, or null if not found. */
