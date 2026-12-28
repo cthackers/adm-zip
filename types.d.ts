@@ -93,7 +93,7 @@ declare namespace AdmZip {
         attr: number;
         getCompressedData(): Buffer;
         getCompressedDataAsync(callback: (data: Buffer) => void): void;
-        setData(value: string | Buffer): void;
+        setData(value: string | Buffer | Uint8Array | ArrayBuffer): void;
         /** Decompress and return the entry content. Throws on a bad CRC. */
         getData(pass?: string | Buffer): Buffer;
         getDataAsync(callback: (data: Buffer, err?: string) => void, pass?: string | Buffer): void;
@@ -146,7 +146,7 @@ declare class AdmZip {
     getZipEntryComment(entry: string | AdmZip.IZipEntry): string;
 
     /** Replace the content of an existing entry. */
-    updateFile(entry: string | AdmZip.IZipEntry, content: Buffer): void;
+    updateFile(entry: string | AdmZip.IZipEntry, content: string | Buffer | Uint8Array | ArrayBuffer): void;
 
     /** Add a file from disk to the archive. */
     addLocalFile(localPath: string, zipPath?: string, zipName?: string, comment?: string): void;
@@ -177,7 +177,7 @@ declare class AdmZip {
      * For a directory, `entryName` must end in `/` and `content` should be an empty buffer.
      * @param attr Unix permission bits as a number, or a filesystem `Stats` object.
      */
-    addFile(entryName: string, content: Buffer | string, comment?: string, attr?: number | Stats): AdmZip.IZipEntry;
+    addFile(entryName: string, content: string | Buffer | Uint8Array | ArrayBuffer, comment?: string, attr?: number | Stats): AdmZip.IZipEntry;
 
     /** All entries in the archive. */
     getEntries(password?: string): AdmZip.IZipEntry[];
