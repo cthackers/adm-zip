@@ -41,22 +41,26 @@ Utils.prototype.makeDir = function (/*String*/ folder) {
 
     // Sync - make directories tree
     function mkdirSync(/*String*/ fpath) {
-        let resolvedPath = fpath.split(self.sep)[0];
-        fpath.split(self.sep).forEach(function (name) {
-            if (!name || name.substr(-1, 1) === ":") return;
-            resolvedPath += self.sep + name;
-            var stat;
+        const isWinPath = self.sep === "\\";
+        // "/", "C:\", "C:" or "\\server\share\", empty for relative paths
+        const { root } = (isWinPath ? pth.win32 : pth).parse(fpath);
+        let resolvedPath = root;
+        for (const name of fpath.slice(root.length).split(isWinPath ? /[\\/]/ : self.sep)) {
+            if (!name) continue;
+            if (resolvedPath !== root) resolvedPath += self.sep;
+            resolvedPath += name;
+            let stat;
             try {
                 stat = self.fs.statSync(resolvedPath);
             } catch (e) {
-                if (e.message && e.message.startsWith('ENOENT')) {
+                if (e.code === "ENOENT" || (e.message && e.message.startsWith("ENOENT"))) {
                     self.fs.mkdirSync(resolvedPath);
                 } else {
                     throw e;
                 }
             }
             if (stat && stat.isFile()) throw Errors.FILE_IN_THE_WAY(`"${resolvedPath}"`);
-        });
+        }
     }
 
     mkdirSync(folder);
