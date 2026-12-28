@@ -162,6 +162,45 @@ Utils.prototype.writeFileToAsync = function (/*String*/ path, /*Buffer*/ content
     });
 };
 
+// The path Windows itself resolves, or null if it can't: some RAM disk and network drivers
+// don't support that. Node only follows the junctions it sees as links, see leavesFolder().
+Utils.prototype.nativeRealpath = function (/*String*/ path) {
+    const { realpathSync } = this.fs;
+    if (!Utils.isWin || !realpathSync || typeof realpathSync.native !== "function") return null;
+    try {
+        return realpathSync.native(path);
+    } catch (e) {
+        return null;
+    }
+};
+
+// On Windows lstat reports a junction as a link only if its target looks like "\??\C:\dir".
+// With another notation of the same target, like "\??\Global\C:\dir", it is reported as an
+// ordinary folder. Drives that are mounted in a folder look the same as well, so a folder
+// that is a whole drive is accepted.
+Utils.prototype.leavesFolder = function (/*String*/ root, /*String*/ folder) {
+    const isInside = (parent, child) => {
+        parent = parent.toLowerCase();
+        child = child.toLowerCase();
+        return child === parent || child.startsWith(parent.endsWith(pth.sep) ? parent : parent + pth.sep);
+    };
+    const rootReal = this.nativeRealpath(root);
+    const folderReal = rootReal && this.nativeRealpath(folder);
+    if (!folderReal || isInside(rootReal, folderReal)) return false;
+
+    // find out where it leaves, folders on a mounted drive are inside of that drive
+    let current = pth.resolve(root);
+    let parentReal = rootReal;
+    for (const part of pth.relative(current, pth.resolve(folder)).split(pth.sep)) {
+        current = pth.join(current, part);
+        const real = this.nativeRealpath(current);
+        if (!real) continue;
+        if (!isInside(rootReal, real) && !isInside(parentReal, real) && pth.parse(real).root !== real) return true;
+        parentReal = real;
+    }
+    return false;
+};
+
 // Guard extraction against writing through a symlink that already exists inside
 // the target directory. sanitize() only proves the textual path stays under the
 // root; it cannot see that a component on disk is a symlink pointing elsewhere,
@@ -191,6 +230,7 @@ Utils.prototype.assertPathSafe = function (/*String*/ root, /*String*/ target) {
     if (typeof self.fs.lstatSync !== "function") return;
 
     let cur = resolvedRoot;
+    let folder = resolvedRoot;
     for (const part of rel.split(pth.sep)) {
         if (!part || part === ".") continue;
         cur = pth.join(cur, part);
@@ -201,13 +241,16 @@ Utils.prototype.assertPathSafe = function (/*String*/ root, /*String*/ target) {
             break; // component does not exist yet: nothing below it can be a symlink
         }
         if (stat.isSymbolicLink()) throw Errors.FILE_IN_THE_WAY(`"${cur}"`);
+        if (stat.isDirectory()) folder = cur;
     }
+    if (folder !== resolvedRoot && self.leavesFolder(resolvedRoot, folder)) throw Errors.FILE_IN_THE_WAY(`"${folder}"`);
 };
 
 Utils.prototype.findFiles = function (/*String*/ path) {
     const self = this;
     const canLstat = typeof self.fs.lstatSync === "function";
-    const rootReal = self.fs.realpathSync(path);
+    const root = path;
+    const rootReal = self.fs.realpathSync(root);
 
     // A symlink whose target lies outside the folder being archived must not be
     // followed: statSync would dereference it and copy the target's contents into
@@ -237,6 +280,7 @@ Utils.prototype.findFiles = function (/*String*/ path) {
             if (escapesRoot(path)) return;
 
             const stat = self.fs.statSync(path);
+            if (stat.isDirectory() && self.leavesFolder(root, path)) return;
 
             if (!pattern || pattern.test(path)) {
                 files.push(pth.normalize(path) + (stat.isDirectory() ? self.sep : ""));
@@ -247,7 +291,7 @@ Utils.prototype.findFiles = function (/*String*/ path) {
                 // visited. This stops a symlink that points back to an ancestor from
                 // recursing forever until the path fails with ELOOP / ENAMETOOLONG
                 // (issue #541).
-                const realDir = self.fs.realpathSync(path);
+                const realDir = self.nativeRealpath(path) || self.fs.realpathSync(path);
                 if (!visited.has(realDir)) {
                     visited.add(realDir);
                     files = files.concat(findSync(path, pattern, recursive, visited));
@@ -257,7 +301,7 @@ Utils.prototype.findFiles = function (/*String*/ path) {
         return files;
     }
 
-    return findSync(path, undefined, true, new Set([rootReal]));
+    return findSync(root, undefined, true, new Set([self.nativeRealpath(root) || rootReal]));
 };
 
 /**
@@ -275,6 +319,7 @@ Utils.prototype.findFiles = function (/*String*/ path) {
  */
 Utils.prototype.findFilesAsync = function (dir, cb) {
     const self = this;
+    const root = dir;
     const results = [];
     let finished = false;
     const finish = function (err) {
@@ -319,7 +364,7 @@ Utils.prototype.findFilesAsync = function (dir, cb) {
                     }
                     self.fs.stat(file, function (err, stat) {
                         if (err) return done(err);
-                        if (!stat) {
+                        if (!stat || (stat.isDirectory() && self.leavesFolder(root, file))) {
                             if (!--pending) done();
                             return;
                         }
@@ -330,6 +375,7 @@ Utils.prototype.findFilesAsync = function (dir, cb) {
                         }
                         self.fs.realpath(file, function (err, realDir) {
                             if (err) return done(err);
+                            realDir = self.nativeRealpath(file) || realDir;
                             if (visited.has(realDir)) {
                                 if (!--pending) done();
                                 return;
@@ -349,7 +395,7 @@ Utils.prototype.findFilesAsync = function (dir, cb) {
     self.fs.realpath(dir, function (err, realDir) {
         if (err) return finish(err);
         rootReal = realDir;
-        walk(dir, new Set([realDir]), finish);
+        walk(dir, new Set([self.nativeRealpath(dir) || realDir]), finish);
     });
 };
 
