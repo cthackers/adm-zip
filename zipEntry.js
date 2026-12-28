@@ -156,7 +156,7 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
     }
 
     function compress(/*Boolean*/ async, /*Function*/ callback) {
-        if ((!uncompressedData || !uncompressedData.length) && Buffer.isBuffer(input)) {
+        if ((!uncompressedData || !uncompressedData.length) && !_centralHeader.changed && Buffer.isBuffer(input)) {
             // no data set or the data wasn't changed to require recompression
             // read once: the callback moves the entry to its new offset, where a second
             // read would look for the local header in the wrong place
@@ -329,6 +329,13 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
             } else {
                 // folders and blank files should be stored
                 _centralHeader.method = Utils.Constants.STORED;
+                if (!_isDirectory) {
+                    // drop the previous content
+                    _centralHeader.size = 0;
+                    _centralHeader.compressedSize = 0;
+                    _centralHeader.crc = 0;
+                    _centralHeader.changed = true;
+                }
             }
         },
 
