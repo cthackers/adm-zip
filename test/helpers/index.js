@@ -13,7 +13,7 @@ function craftZip(entries) {
     const centrals = [];
     let offset = 0;
 
-    for (const { name, content, method, crc, offset: declaredOffset } of entries) {
+    for (const { name, content, method, crc, mode, offset: declaredOffset } of entries) {
         const nameBuf = Buffer.from(name);
         const raw = Buffer.from(content);
         const data = method === DEFLATED ? zlib.deflateRawSync(raw) : raw;
@@ -38,6 +38,7 @@ function craftZip(entries) {
         central.writeUInt32LE(data.length, 20);
         central.writeUInt32LE(raw.length, 24);
         central.writeUInt16LE(nameBuf.length, 28);
+        central.writeUInt32LE(((mode || 0) << 16) >>> 0, 38);
         central.writeUInt32LE(declaredOffset === undefined ? offset : declaredOffset, 42);
         centrals.push(central, nameBuf);
 

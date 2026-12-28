@@ -52,9 +52,11 @@ module.exports = function (/**String*/ input, /** object */ options) {
     // (e.g. 0o500) up front would stop us writing the files it contains. Applying
     // the deepest paths first keeps parent directories traversable while their
     // children are updated (issue #530).
-    const applyDirAttributes = (dirEntries) => {
+    // Entries like "./" resolve to the target folder itself, which belongs to the caller.
+    const applyDirAttributes = (dirEntries, targetPath) => {
+        const root = pth.resolve(targetPath);
         dirEntries
-            .filter((d) => d.attr)
+            .filter((d) => d.attr && pth.resolve(d.path) !== root)
             .sort((a, b) => b.path.length - a.path.length)
             .forEach((d) => filetools.fs.chmodSync(d.path, d.attr));
     };
@@ -815,7 +817,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
                 }
             });
 
-            applyDirAttributes(dirEntries);
+            applyDirAttributes(dirEntries, targetPath);
         },
 
         /**
@@ -895,7 +897,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
             const done = (err) => {
                 if (!err) {
                     try {
-                        applyDirAttributes(deferredDirAttr);
+                        applyDirAttributes(deferredDirAttr, targetPath);
                     } catch (er) {
                         return callback(getError("Unable to set folder permissions", er.path || ""));
                     }

@@ -64,10 +64,11 @@ Utils.prototype.makeDir = function (/*String*/ folder) {
 
 Utils.prototype.writeFileTo = function (/*String*/ path, /*Buffer*/ content, /*Boolean*/ overwrite, /*Number*/ attr) {
     const self = this;
+    var stat;
     if (self.fs.existsSync(path)) {
         if (!overwrite) return false; // cannot overwrite
 
-        var stat = self.fs.statSync(path);
+        stat = self.fs.statSync(path);
         if (stat.isDirectory()) {
             return false;
         }
@@ -79,9 +80,10 @@ Utils.prototype.writeFileTo = function (/*String*/ path, /*Buffer*/ content, /*B
 
     var fd;
     try {
-        fd = self.fs.openSync(path, "w", 0o666); // 0666
+        fd = self.fs.openSync(path, "w", 0o666);
     } catch (e) {
-        self.fs.chmodSync(path, 0o666);
+        if (!stat) throw e;
+        self.fs.chmodSync(path, (stat.mode & 0o777) | 0o200);
         fd = self.fs.openSync(path, "w", 0o666);
     }
     if (fd) {
@@ -91,7 +93,7 @@ Utils.prototype.writeFileTo = function (/*String*/ path, /*Buffer*/ content, /*B
             self.fs.closeSync(fd);
         }
     }
-    self.fs.chmodSync(path, attr || 0o666);
+    if (attr) self.fs.chmodSync(path, attr);
     return true;
 };
 
@@ -129,7 +131,8 @@ Utils.prototype.writeFileToAsync = function (/*String*/ path, /*Buffer*/ content
                         self.fs.close(fd, function () {
                             // surface write failures instead of silently reporting success (issue #402)
                             if (writeErr) return callback(false);
-                            self.fs.chmod(path, attr || 0o666, function () {
+                            if (!attr) return callback(true);
+                            self.fs.chmod(path, attr, function () {
                                 callback(true);
                             });
                         });
@@ -138,8 +141,8 @@ Utils.prototype.writeFileToAsync = function (/*String*/ path, /*Buffer*/ content
 
                 self.fs.open(path, "w", 0o666, function (err, fd) {
                     if (err) {
-                        // the target may exist but be read-only: make it writable and retry once
-                        self.fs.chmod(path, 0o666, function () {
+                        if (!exist || !stat) return callback(false);
+                        self.fs.chmod(path, (stat.mode & 0o777) | 0o200, function () {
                             self.fs.open(path, "w", 0o666, function (retryErr, fd) {
                                 // Previously the retry error was ignored and an undefined fd was
                                 // passed to fs.write, throwing an uncaught ERR_INVALID_ARG_TYPE that
