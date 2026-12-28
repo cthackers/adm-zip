@@ -287,7 +287,9 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
 
         mainHeader.loadFromBinary(inBuffer.slice(endOffset, endStart));
         if (mainHeader.commentLength) {
-            _comment = inBuffer.slice(commentEnd + ENDHDR);
+            // there can be other data behind it, or it was cut off
+            _comment = inBuffer.slice(commentEnd + ENDHDR, commentEnd + ENDHDR + mainHeader.commentLength);
+            mainHeader.commentLength = _comment.length;
         }
         if (endOffset !== commentEnd) {
             // values that fit are in both headers and not every tool prefers the zip64 ones
