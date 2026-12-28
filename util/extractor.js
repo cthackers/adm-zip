@@ -274,6 +274,12 @@ module.exports = function (/*Utils*/ filetools) {
 
         /**
          * Same as writeFile, but the content is written asynchronously
+         * @param {string} root
+         * @param {string} path
+         * @param {Buffer} content
+         * @param {boolean} overwrite
+         * @param {number} [mode] - permissions, the default is what the umask allows
+         * @param {Date} [time]
          * @param {function(boolean)} callback - false if the file was not written
          */
         writeFileAsync: function (root, path, content, overwrite, mode, time, callback) {

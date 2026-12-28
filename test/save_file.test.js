@@ -18,7 +18,10 @@ describe("saving a zip to a file", () => {
     // file system where opened files have the descriptor 0
     function descriptorZero() {
         let real;
-        const open = (fd) => ((real = fd), 0);
+        const open = (fd) => {
+            real = fd;
+            return 0;
+        };
         return Object.assign({}, nodeFs, {
             openSync: (...args) => open(nodeFs.openSync(...args)),
             writeSync: (fd, ...args) => nodeFs.writeSync(real, ...args),
