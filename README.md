@@ -63,6 +63,9 @@ zip.addLocalFile("/home/me/some_picture.png");
 var willSendthis = zip.toBuffer();
 // or write everything to disk
 zip.writeZip(/*target file name*/ "/home/me/files.zip");
+// or protect the files with a password (AES-256)
+zip.setPassword("my password");
+zip.writeZip("/home/me/protected.zip");
 
 // ... more examples in the wiki
 ```

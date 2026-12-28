@@ -119,19 +119,27 @@ declare class AdmZip {
     childCount(entry: string | AdmZip.IZipEntry): number;
 
     /** Asynchronously extract an entry's content. */
-    readFileAsync(entry: string | AdmZip.IZipEntry, callback: (data: Buffer | null, err?: string) => void): void;
+    readFileAsync(entry: string | AdmZip.IZipEntry, callback: (data: Buffer | null, err?: string) => void, pass?: string | Buffer): void;
 
     /** Extract an entry and return its content as text (default encoding utf8). */
-    readAsText(entry: string | AdmZip.IZipEntry, encoding?: string): string;
+    readAsText(entry: string | AdmZip.IZipEntry, encoding?: string, pass?: string | Buffer): string;
 
     /** Asynchronously extract an entry's content as text. */
-    readAsTextAsync(entry: string | AdmZip.IZipEntry, callback: (data: string, err?: string) => void, encoding?: string): void;
+    readAsTextAsync(entry: string | AdmZip.IZipEntry, callback: (data: string, err?: string) => void, encoding?: string, pass?: string | Buffer): void;
 
     /** Remove an entry (and, for a directory, optionally its children). */
     deleteFile(entry: string | AdmZip.IZipEntry, withSubfolders?: boolean): void;
 
     /** Remove a single entry. */
     deleteEntry(entry: string | AdmZip.IZipEntry): void;
+
+    /**
+     * Encrypt the files when the archive is saved. Files that are encrypted already keep their
+     * password. Also used for reading when no other password is given.
+     * @param password Use null to save new files without encryption again.
+     * @param options.method Default: aes256. zipcrypto is weak, but more programs can open it.
+     */
+    setPassword(password: string | Buffer | null, options?: { method?: "aes256" | "aes192" | "aes128" | "zipcrypto" }): void;
 
     /** Set the archive-level comment. */
     addZipComment(comment: string): void;

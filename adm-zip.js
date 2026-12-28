@@ -10,6 +10,14 @@ const get_Str = (...val) => Utils.findLast(val, (c) => typeof c === "string");
 const get_Pass = (...val) => Utils.findLast(val, (c) => typeof c === "string" || Buffer.isBuffer(c));
 const get_Fun = (...val) => Utils.findLast(val, (c) => typeof c === "function");
 
+// methods to encrypt files, with the strength of the key for AES
+const encryptionMethods = new Map([
+    ["aes256", 3],
+    ["aes192", 2],
+    ["aes128", 1],
+    ["zipcrypto", 0]
+]);
+
 const defaultOptions = {
     // option "noSort" : if true it disables files sorting
     noSort: false,
@@ -54,6 +62,8 @@ module.exports = function (/**String*/ input, /** object */ options) {
 
     if (opts.maxSize === undefined || opts.maxSize === null) opts.maxSize = Infinity;
     if (typeof opts.maxSize !== "number" || !(opts.maxSize >= 0)) throw Utils.Errors.INVALID_MAX_SIZE();
+
+    opts.encryption = null; // see setPassword
 
     // instanciate utils filesystem
     const filetools = new Utils(opts);
@@ -188,13 +198,14 @@ module.exports = function (/**String*/ input, /** object */ options) {
          * Asynchronous readFile
          * @param {ZipEntry|string} entry ZipEntry object or String with the full path of the entry
          * @param {callback} callback
+         * @param {Buffer|string} [pass] - password
          *
          * @return Buffer or Null in case of error
          */
-        readFileAsync: function (entry, callback) {
+        readFileAsync: function (entry, callback, pass) {
             var item = getEntry(entry);
             if (item) {
-                item.getDataAsync(callback);
+                item.getDataAsync(callback, pass);
             } else {
                 callback(null, "getEntry failed for:" + entry);
             }
@@ -204,13 +215,14 @@ module.exports = function (/**String*/ input, /** object */ options) {
          * Extracts the given entry from the archive and returns the content as plain text in the given encoding
          * @param {ZipEntry|string} entry - ZipEntry object or String with the full path of the entry
          * @param {string} encoding - Optional. If no encoding is specified utf8 is used
+         * @param {Buffer|string} [pass] - password
          *
          * @return String
          */
-        readAsText: function (entry, encoding) {
+        readAsText: function (entry, encoding, pass) {
             var item = getEntry(entry);
             if (item) {
-                var data = item.getData();
+                var data = item.getData(pass);
                 if (data && data.length) {
                     return data.toString(encoding || "utf8");
                 }
@@ -223,10 +235,11 @@ module.exports = function (/**String*/ input, /** object */ options) {
          * @param {ZipEntry|string} entry ZipEntry object or String with the full path of the entry
          * @param {callback} callback
          * @param {string} [encoding] - Optional. If no encoding is specified utf8 is used
+         * @param {Buffer|string} [pass] - password
          *
          * @return String
          */
-        readAsTextAsync: function (entry, callback, encoding) {
+        readAsTextAsync: function (entry, callback, encoding, pass) {
             var item = getEntry(entry);
             if (item) {
                 item.getDataAsync(function (data, err) {
@@ -240,7 +253,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
                     } else {
                         callback("");
                     }
-                });
+                }, pass);
             } else {
                 callback("");
             }
@@ -271,6 +284,27 @@ module.exports = function (/**String*/ input, /** object */ options) {
             if (item) {
                 _zip.deleteEntry(item.entryName);
             }
+        },
+
+        /**
+         * Encrypts the files when the archive is saved. Files that are encrypted already keep
+         * their password. It is also used for reading when no other password is given.
+         *
+         * @param {string|Buffer|null} password null to save new files without encryption again
+         * @param {object} [options]
+         * @param {string} [options.method="aes256"] aes256, aes192, aes128 or zipcrypto. The last one is weak, but more programs can open it.
+         * @returns {void}
+         */
+        setPassword: function (password, options) {
+            if (password === null) {
+                opts.encryption = null;
+                return;
+            }
+            // a missing password must not lead to an archive without encryption
+            if (!(typeof password === "string" || Buffer.isBuffer(password)) || !password.length) throw Utils.Errors.INVALID_PASS_PARAM();
+            const { method } = Object.assign({ method: "aes256" }, options);
+            if (!encryptionMethods.has(method)) throw Utils.Errors.UNKNOWN_ENCRYPTION();
+            opts.encryption = { password: Buffer.from(password), strength: encryptionMethods.get(method) };
         },
 
         /**

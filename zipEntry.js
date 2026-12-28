@@ -13,6 +13,7 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
         _extralocal = Buffer.alloc(0),
         _efs = true,
         aes = null, // how the data is encrypted, from the AES extra field
+        unencrypted = null, // values from before the entry was encrypted for saving
         // stored in the DOS encoding instead of UTF-8
         isDosName = false,
         isDosComment = false;
@@ -79,10 +80,49 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
 
     const isAes = () => _centralHeader.encrypted && _centralHeader.method === Constants.AES_ENCRYPT;
 
+    // Encrypts compressed data for saving, if there is a password. Files that are encrypted
+    // already stay as they are.
+    function encrypt(/*Buffer*/ data) {
+        const { encryption } = opts;
+        if (!encryption || _isDirectory || _centralHeader.encrypted) return data;
+        const { password, strength } = encryption;
+        const { flags, method, version, crc, size, compressedSize } = _centralHeader;
+        unencrypted = { header: { flags, method, version, crc, size, compressedSize }, extra: _extra, extraLocal: _extralocal };
+
+        const result = strength ? Methods.Aes.encrypt(data, strength, password) : Methods.ZipCrypto.encrypt(data, _centralHeader, password);
+        // without bit 3 the password is verified against the crc-32
+        _centralHeader.flags = (flags | Constants.FLG_ENC) & ~Constants.FLG_DESC;
+        _centralHeader.compressedSize = result.length;
+        if (method === Constants.STORED) _centralHeader.size = data.length;
+        if (strength) {
+            // version 2 of the format: a crc-32 would reveal the content of short files
+            const field = Buffer.from([0, 0, 7, 0, 2, 0, 0x41, 0x45, strength, 0, 0]);
+            field.writeUInt16LE(Constants.ID_AES, 0);
+            field.writeUInt16LE(method, 9);
+            _extra = Buffer.concat([field, removeField(_extra, Constants.ID_AES)]);
+            _extralocal = Buffer.concat([field, removeField(_extralocal, Constants.ID_AES)]);
+            _centralHeader.method = Constants.AES_ENCRYPT;
+            _centralHeader.crc = 0;
+        }
+        _centralHeader.version = Math.max(version, strength ? 51 : 20);
+        return result;
+    }
+
+    // The archive reads its entries again after saving. This one still has the old data.
+    function undoEncryption() {
+        if (!unencrypted) return;
+        Object.assign(_centralHeader, unencrypted.header);
+        _extra = unencrypted.extra;
+        _extralocal = unencrypted.extraLocal;
+        _centralHeader.extraLength = _extra.length;
+        unencrypted = null;
+    }
+
     function getDecryptedData(/*String, Buffer*/ pass) {
         const data = getCompressedDataFromZip();
         const { size } = _centralHeader;
         if (!_centralHeader.encrypted || (!data.length && !(isAes() && size))) return data;
+        if ((pass === undefined || pass === null) && opts.encryption) pass = opts.encryption.password;
         if ("string" !== typeof pass && !Buffer.isBuffer(pass)) {
             throw Utils.Errors.INVALID_PASS_PARAM();
         }
@@ -188,6 +228,7 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
     }
 
     function compress(/*Boolean*/ async, /*Function*/ callback) {
+        undoEncryption();
         if ((!uncompressedData || !uncompressedData.length) && !_centralHeader.changed && Buffer.isBuffer(input)) {
             // no data set or the data wasn't changed to require recompression
             // read once: the callback moves the entry to its new offset, where a second
@@ -382,9 +423,12 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
             compress(true, callback);
         },
 
+        encrypt,
+
         setData: function (value) {
+            undoEncryption();
             uncompressedData = Utils.toBuffer(value, Utils.decoder.encode);
-            // new content is saved without encryption
+            // new content is only encrypted when the archive has a password
             if (!_isDirectory) _centralHeader.flags &= ~Utils.Constants.FLG_ENC;
             if (aes) {
                 aes = null;
@@ -411,6 +455,7 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
         },
 
         getData: function (pass) {
+            undoEncryption();
             if (_centralHeader.changed) {
                 return uncompressedData;
             } else {
@@ -419,6 +464,7 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
         },
 
         getDataAsync: function (/*Function*/ callback, pass) {
+            undoEncryption();
             if (_centralHeader.changed) {
                 callback(uncompressedData);
             } else {

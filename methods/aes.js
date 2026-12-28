@@ -5,7 +5,7 @@
 // data and an authentication code.
 
 // eslint-disable-next-line node/no-unsupported-features/node-builtins
-const { createCipheriv, createHmac, pbkdf2Sync, timingSafeEqual } = require("crypto");
+const { createCipheriv, createHmac, pbkdf2Sync, randomBytes, timingSafeEqual } = require("crypto");
 const Errors = require("../util/errors");
 
 const ITERATIONS = 1000;
@@ -13,6 +13,7 @@ const CHECK_LENGTH = 2;
 const CODE_LENGTH = 10;
 const BLOCK = 16;
 const CHUNK = 0x10000;
+const MAX_UPDATE = 0x40000000;
 
 function deriveKeys(/*String, Buffer*/ pwd, /*Buffer*/ salt, /*Number*/ keyLength) {
     const keys = pbkdf2Sync(pwd, salt, ITERATIONS, 2 * keyLength + CHECK_LENGTH, "sha1");
@@ -47,6 +48,16 @@ function applyKeyStream(/*Buffer*/ data, /*Buffer*/ key) {
     return result;
 }
 
+function authenticate(/*Buffer*/ encrypted, /*Buffer*/ key) {
+    const hmac = createHmac("sha1", key);
+    // Node does not accept 2 GB or more at once. In Node 25.2 slice() sometimes returns an
+    // empty part of such a large buffer.
+    for (let i = 0; i < encrypted.length; i += MAX_UPDATE) {
+        hmac.update(new Uint8Array(encrypted.buffer, encrypted.byteOffset + i, Math.min(MAX_UPDATE, encrypted.length - i)));
+    }
+    return hmac.digest().slice(0, CODE_LENGTH);
+}
+
 /**
  * @param {Buffer} data
  * @param {number} strength 1, 2 or 3 for keys with 128, 192 or 256 bits
@@ -65,10 +76,24 @@ function decrypt(data, strength, pwd) {
 
     // one of 65536 wrong passwords gets here
     const encrypted = data.slice(start, end);
-    const code = createHmac("sha1", keys.authentication).update(encrypted).digest().slice(0, CODE_LENGTH);
-    if (!timingSafeEqual(code, data.slice(end))) throw Errors.DAMAGED_ENCRYPTION();
+    if (!timingSafeEqual(authenticate(encrypted, keys.authentication), data.slice(end))) throw Errors.DAMAGED_ENCRYPTION();
 
     return applyKeyStream(encrypted, keys.encryption);
 }
 
-module.exports = { decrypt };
+/**
+ * @param {Buffer} data
+ * @param {number} strength 1, 2 or 3 for keys with 128, 192 or 256 bits
+ * @param {string|Buffer} pwd
+ * @returns {Buffer}
+ */
+function encrypt(data, strength, pwd) {
+    const keyLength = 8 + strength * 8;
+    // files with the same salt would have the same key stream, which reveals their content
+    const salt = randomBytes(keyLength / 2);
+    const keys = deriveKeys(pwd, salt, keyLength);
+    const encrypted = applyKeyStream(data, keys.encryption);
+    return Buffer.concat([salt, keys.check, encrypted, authenticate(encrypted, keys.authentication)]);
+}
+
+module.exports = { decrypt, encrypt };

@@ -509,7 +509,7 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
 
             for (const entry of this.entries) {
                 // compress data and set local and entry header accordingly. Reason why is called first
-                const compressedData = entry.getCompressedData();
+                const compressedData = entry.encrypt(entry.getCompressedData());
                 entry.header.offset = dindex;
 
                 // 1. construct local header
@@ -596,6 +596,7 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
 
                 const addEntry = function () {
                     if (onItemEnd) onItemEnd(name);
+                    compressedData = entry.encrypt(compressedData);
                     entry.header.offset = dindex;
 
                     // 1. construct local header
