@@ -11,13 +11,26 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
         uncompressedData = null,
         _extra = Buffer.alloc(0),
         _extralocal = Buffer.alloc(0),
-        _efs = true;
+        _efs = true,
+        // stored in the DOS encoding instead of UTF-8
+        isDosName = false,
+        isDosComment = false;
 
     // assign options
     const opts = options;
 
     const decoder = typeof opts.decoder === "object" ? opts.decoder : Utils.decoder;
     _efs = decoder.hasOwnProperty("efs") ? decoder.efs : false;
+
+    // Many tools write UTF-8 without marking it, so only text that cannot be UTF-8 is
+    // read as DOS text. A custom decoder decides for itself.
+    function isDosText(value) {
+        return decoder === Utils.decoder && value instanceof Uint8Array && !_centralHeader.flags_efs && !decoder.isUTF8(value);
+    }
+
+    function decodeText(data, isDos) {
+        return isDos ? decoder.decodeCP437(data) : decoder.decode(data);
+    }
 
     function getCompressedDataFromZip() {
         //if (!input || !Buffer.isBuffer(input)) {
@@ -128,7 +141,7 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
                 if (!async) {
                     data = inflater.inflate();
                     if (!crc32OK(data)) {
-                        throw Utils.Errors.BAD_CRC(`"${decoder.decode(_entryName)}"`);
+                        throw Utils.Errors.BAD_CRC(`"${decodeText(_entryName, isDosName)}"`);
                     }
                     return data;
                 } else {
@@ -258,19 +271,23 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
 
     return {
         get entryName() {
-            return decoder.decode(_entryName);
+            return decodeText(_entryName, isDosName);
         },
         get rawEntryName() {
             return _entryName;
         },
         set entryName(val) {
             _entryName = Utils.toBuffer(val, decoder.encode);
+            isDosName = isDosText(val);
+            // name and comment share the UTF-8 mark
+            if (typeof val === "string" && isDosComment) this.comment = this.comment;
             var lastChar = _entryName[_entryName.length - 1];
             _isDirectory = lastChar === 47 || lastChar === 92;
             _centralHeader.fileNameLength = _entryName.length;
         },
 
         get efs() {
+            if (isDosName || isDosComment) return false;
             if (typeof _efs === "function") {
                 return _efs(this.entryName);
             } else {
@@ -288,16 +305,18 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
         },
 
         get comment() {
-            return decoder.decode(_comment);
+            return decodeText(_comment, isDosComment);
         },
         set comment(val) {
             _comment = Utils.toBuffer(val, decoder.encode);
+            isDosComment = isDosText(val);
+            if (typeof val === "string" && isDosName) this.entryName = this.entryName;
             _centralHeader.commentLength = _comment.length;
             if (_comment.length > 0xffff) throw Utils.Errors.COMMENT_TOO_LONG();
         },
 
         get name() {
-            const n = decoder.decode(_entryName);
+            const n = this.entryName;
             // For directories the name is the last path segment; drop the trailing
             // separator first so "a/b/c/" yields "c" and not "" (issue #466).
             return _isDirectory
