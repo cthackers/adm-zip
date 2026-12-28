@@ -1,4 +1,4 @@
-const version = +(process?.versions?.node ?? "").split(".")[0] || 0;
+const { kMaxLength } = require("buffer");
 const Errors = require("../util/errors");
 
 module.exports = function (/*Buffer*/ inbuf, /*number*/ expectedLength) {
@@ -9,15 +9,18 @@ module.exports = function (/*Buffer*/ inbuf, /*number*/ expectedLength) {
     // still lets it through while stopping a bomb that lies about its size
     // (GHSA-rcw4-f5rp-g42v). zlib requires maxOutputLength >= 1.
     const maxOutputLength = expectedLength > 0 ? expectedLength : 1;
-    const option = version >= 15 ? { maxOutputLength } : {};
 
     return {
         inflate: function () {
-            return zlib.inflateRawSync(inbuf, option);
+            // zlib refuses limits above the largest possible buffer
+            const data = zlib.inflateRawSync(inbuf, { maxOutputLength: Math.min(maxOutputLength, kMaxLength) });
+            // Node before 14.5 ignores maxOutputLength
+            if (data.length > maxOutputLength) throw Errors.MAX_OUTPUT_EXCEEDED();
+            return data;
         },
 
         inflateAsync: function (/*Function*/ callback) {
-            var tmp = zlib.createInflateRaw(option),
+            var tmp = zlib.createInflateRaw(),
                 parts = [],
                 total = 0,
                 done = false;

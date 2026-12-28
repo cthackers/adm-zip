@@ -16,7 +16,9 @@ const defaultOptions = {
     // default method is none
     method: Utils.Constants.NONE,
     // file system
-    fs: null
+    fs: null,
+    // refuse to read archives whose files are larger than this when unpacked, in bytes
+    maxSize: Infinity
 };
 
 module.exports = function (/**String*/ input, /** object */ options) {
@@ -44,6 +46,9 @@ module.exports = function (/**String*/ input, /** object */ options) {
 
     // assign options
     Object.assign(opts, options);
+
+    if (opts.maxSize === undefined || opts.maxSize === null) opts.maxSize = Infinity;
+    if (typeof opts.maxSize !== "number" || !(opts.maxSize >= 0)) throw Utils.Errors.INVALID_MAX_SIZE();
 
     // instanciate utils filesystem
     const filetools = new Utils(opts);

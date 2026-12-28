@@ -17,6 +17,11 @@ declare namespace AdmZip {
         filename?: string;
         /** Raw zip buffer to load (alternative to passing a Buffer as the first argument). */
         input?: Buffer;
+        /**
+         * Refuse to read an archive whose files are larger than this in total when unpacked,
+         * in bytes. Default: no limit. Set it when opening archives you don't trust.
+         */
+        maxSize?: number;
         /** Custom text encoder/decoder for entry names (e.g. to support MBCS via iconv-lite). */
         decoder?: ZipTextDecoder;
     }

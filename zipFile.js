@@ -23,11 +23,12 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
 
     let directoryEnd = 0; // where the central directory has to end
     let ambiguous = false; // there are several END headers to choose from
+    let checkSize = Boolean(inBuffer); // only for the loaded archive, not after adding files
 
     // assign options
     const opts = options;
 
-    const { noSort, decoder } = opts;
+    const { noSort, decoder, maxSize } = opts;
 
     if (inBuffer) {
         // is a memory buffer
@@ -117,6 +118,7 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
         if (hasAmbiguousStart()) throw Utils.Errors.AMBIGUOUS_DIRECTORY();
         entryList = new Array(mainHeader.diskEntries); // total number of entries
         const files = new Set();
+        let unpackedSize = 0;
         unusualNames.clear();
         var index = mainHeader.offset; // offset of first CEN header
         for (var i = 0; i < entryList.length; i++) {
@@ -131,6 +133,14 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
             }
 
             if (entry.header.commentLength) entry.comment = inBuffer.slice(tmp, tmp + entry.header.commentLength);
+
+            if (checkSize) {
+                // Unpacking stops at the declared size. Stored entries are copied as they
+                // are, whatever size they declare.
+                const { size, compressedSize, method } = entry.header;
+                unpackedSize += method === Utils.Constants.STORED ? Math.max(size, compressedSize) : size;
+                if (unpackedSize > maxSize) throw Utils.Errors.MAX_SIZE_EXCEEDED(String(maxSize));
+            }
 
             index += entry.header.centralHeaderSize;
 
@@ -153,6 +163,7 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
             entryTable[name] = entry;
         }
         if (hasAmbiguousEnd(index)) throw Utils.Errors.AMBIGUOUS_DIRECTORY();
+        checkSize = false;
         implicitFolders.clear();
         deletedFolders.clear();
         loadedNames = Object.keys(entryTable);

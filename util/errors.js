@@ -36,6 +36,8 @@ const errors = {
     NO_ENTRY: "Entry doesn't exist",
     DUPLICATE_ENTRY: "Duplicate entry name {0}",
     AMBIGUOUS_DIRECTORY: "Ambiguous archive, its central directory can be read in different ways",
+    MAX_SIZE_EXCEEDED: "Unpacked files are larger than the allowed {0} bytes",
+    INVALID_MAX_SIZE: "Option maxSize has to be a number of bytes",
     DIRECTORY_CONTENT_ERROR: "A directory cannot have content",
     FILE_NOT_FOUND: 'File not found: "{0}"',
     NOT_IMPLEMENTED: "Not implemented",
