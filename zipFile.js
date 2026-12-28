@@ -23,7 +23,7 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
 
     let directoryEnd = 0; // where the central directory has to end
     let ambiguous = false; // there are several END headers to choose from
-    let checkSize = Boolean(inBuffer); // only for the loaded archive, not after adding files
+    let isUntrusted = Boolean(inBuffer); // the loaded archive, not one that was saved here
 
     // assign options
     const opts = options;
@@ -110,6 +110,27 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
         return end > directoryEnd || (end < directoryEnd && hasSignature(end, Utils.Constants.CENSIG));
     }
 
+    // Entries that share their data unpack to far more than a compressed file of that size
+    // could contain. The central directory is not available for data either.
+    function rejectOverlaps(/*Number*/ directoryStop) {
+        const { LOCSIG, LOCHDR, LOCNAM, LOCEXT } = Utils.Constants;
+        const ranges = [{ start: mainHeader.offset, stop: directoryStop, entry: null }];
+        for (const entry of entryList) {
+            const start = entry.header.offset;
+            // reading such an entry fails, the others are still usable
+            if (start + LOCHDR > inBuffer.length || !hasSignature(start, LOCSIG)) continue;
+            const nameAndExtra = inBuffer.readUInt16LE(start + LOCNAM) + inBuffer.readUInt16LE(start + LOCEXT);
+            ranges.push({ start, stop: start + LOCHDR + nameAndExtra + entry.header.compressedSize, entry });
+        }
+        ranges.sort((a, b) => a.start - b.start);
+        for (let i = 1; i < ranges.length; i++) {
+            if (ranges[i].start < ranges[i - 1].stop) {
+                const entry = ranges[i].entry || ranges[i - 1].entry;
+                throw Utils.Errors.OVERLAPPING_ENTRIES(`"${entry.entryName}"`);
+            }
+        }
+    }
+
     function readEntries() {
         entryTable = Object.create(null);
         if (mainHeader.diskEntries > (inBuffer.length - mainHeader.offset) / Utils.Constants.CENHDR) {
@@ -134,7 +155,7 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
 
             if (entry.header.commentLength) entry.comment = inBuffer.slice(tmp, tmp + entry.header.commentLength);
 
-            if (checkSize) {
+            if (isUntrusted) {
                 // Unpacking stops at the declared size. Stored entries are copied as they
                 // are, whatever size they declare.
                 const { size, compressedSize, method } = entry.header;
@@ -163,7 +184,8 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
             entryTable[name] = entry;
         }
         if (hasAmbiguousEnd(index)) throw Utils.Errors.AMBIGUOUS_DIRECTORY();
-        checkSize = false;
+        if (isUntrusted) rejectOverlaps(index);
+        isUntrusted = false;
         implicitFolders.clear();
         deletedFolders.clear();
         loadedNames = Object.keys(entryTable);
