@@ -168,6 +168,10 @@ Utils.prototype.writeFileToAsync = function (/*String*/ path, /*Buffer*/ content
 // that itself lives under a symlink (e.g. /tmp on macOS) still extracts.
 Utils.prototype.assertPathSafe = function (/*String*/ root, /*String*/ target) {
     const self = this;
+    // fs functions throw synchronously on a NUL byte, even the callback ones, which
+    // crashes async extraction. lstatSync below would throw as well, but its catch
+    // would mistake that for a path that does not exist yet.
+    if (target.includes("\0")) throw Errors.INVALID_FILENAME();
     if (typeof self.fs.lstatSync !== "function") return;
 
     const resolvedRoot = pth.resolve(root);
