@@ -2,6 +2,7 @@ const Utils = require("./util");
 const pth = require("path");
 const ZipEntry = require("./zipEntry");
 const ZipFile = require("./zipFile");
+const Extractor = require("./util/extractor");
 
 const get_Bool = (...val) => Utils.findLast(val, (c) => typeof c === "boolean");
 const get_Str = (...val) => Utils.findLast(val, (c) => typeof c === "string");
@@ -46,6 +47,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
 
     // instanciate utils filesystem
     const filetools = new Utils(opts);
+    const extractor = new Extractor(filetools);
 
     // Restore the archived permissions on extracted directories. This has to run
     // after a directory's contents are written: applying a restrictive mode
@@ -58,7 +60,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
         dirEntries
             .filter((d) => d.attr && pth.resolve(d.path) !== root)
             .sort((a, b) => b.path.length - a.path.length)
-            .forEach((d) => filetools.fs.chmodSync(d.path, d.attr));
+            .forEach((d) => extractor.setFolderMode(root, d.path, d.attr));
     };
 
     if (typeof opts.decoder !== "object" || typeof opts.decoder.encode !== "function" || typeof opts.decoder.decode !== "function") {
@@ -726,7 +728,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
                     filetools.assertPathSafe(targetPath, childName);
                     // The reverse operation for attr depend on method addFile()
                     const fileAttr = keepOriginalPermission ? child.header.fileAttr : undefined;
-                    filetools.writeFileTo(childName, content, overwrite, fileAttr);
+                    extractor.writeFile(targetPath, childName, content, overwrite, fileAttr);
                 });
                 return true;
             }
@@ -742,7 +744,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
             }
             // The reverse operation for attr depend on method addFile()
             const fileAttr = keepOriginalPermission ? item.header.fileAttr : undefined;
-            filetools.writeFileTo(target, content, overwrite, fileAttr);
+            extractor.writeFile(targetPath, target, content, overwrite, fileAttr);
 
             return true;
         },
@@ -796,7 +798,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
                 // reject writing through a pre-existing symlink inside the target
                 filetools.assertPathSafe(targetPath, entryName);
                 if (entry.isDirectory) {
-                    filetools.makeDir(entryName);
+                    extractor.makeFolder(targetPath, entryName);
                     // defer restoring the directory permission until its files are written
                     if (keepOriginalPermission) dirEntries.push({ path: entryName, attr: entry.header.fileAttr });
                     return;
@@ -807,14 +809,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
                 }
                 // The reverse operation for attr depend on method addFile()
                 const fileAttr = keepOriginalPermission ? entry.header.fileAttr : undefined;
-                filetools.writeFileTo(entryName, content, overwrite, fileAttr);
-                try {
-                    // best-effort: an invalid date in the archive or a filesystem that
-                    // rejects utimes must not fail extraction of already-written content (issue #379)
-                    filetools.fs.utimesSync(entryName, entry.header.time, entry.header.time);
-                } catch (err) {
-                    /* ignore timestamp failures */
-                }
+                extractor.writeFile(targetPath, entryName, content, overwrite, fileAttr, entry.header.time);
             });
 
             applyDirAttributes(dirEntries, targetPath);
@@ -876,20 +871,13 @@ module.exports = function (/**String*/ input, /** object */ options) {
                 try {
                     // reject writing through a pre-existing symlink inside the target
                     filetools.assertPathSafe(targetPath, dirPath);
-                    filetools.makeDir(dirPath);
+                    extractor.makeFolder(targetPath, dirPath, entry.header.time);
                 } catch (er) {
                     return callback(getError("Unable to create folder", dirPath));
                 }
                 // defer restoring the directory permission until its files are written:
                 // a restrictive mode applied now would block writing them
                 if (dirAttr) deferredDirAttr.push({ path: dirPath, attr: dirAttr });
-                try {
-                    // in unix timestamp will change if files are later added to folder, but still.
-                    // best-effort: a utimes failure must not abort extraction (issue #379)
-                    filetools.fs.utimesSync(dirPath, entry.header.time, entry.header.time);
-                } catch (er) {
-                    /* ignore timestamp failures */
-                }
             }
 
             // restore directory permissions once every file has been extracted
@@ -925,15 +913,8 @@ module.exports = function (/**String*/ input, /** object */ options) {
                             } else {
                                 // The reverse operation for attr depend on method addFile()
                                 const fileAttr = keepOriginalPermission ? entry.header.fileAttr : undefined;
-                                filetools.writeFileToAsync(filePath, content, overwrite, fileAttr, function (succ) {
-                                    if (!succ) {
-                                        return next(getError("Unable to write file", filePath));
-                                    }
-                                    filetools.fs.utimes(filePath, entry.header.time, entry.header.time, function () {
-                                        // best-effort: a utimes failure must not abort extraction
-                                        // of already-written content (issue #379)
-                                        next();
-                                    });
+                                extractor.writeFileAsync(targetPath, filePath, content, overwrite, fileAttr, entry.header.time, function (succ) {
+                                    next(succ ? undefined : getError("Unable to write file", filePath));
                                 });
                             }
                         });
