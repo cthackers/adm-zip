@@ -9,7 +9,8 @@ const Utils = require("../util");
 const { STORED, DEFLATED, craftZip } = require("./helpers");
 
 // On Windows "file.txt:name" is a hidden stream of file.txt (NTFS alternate data stream).
-// Extracting such an entry changed existing files, also without overwrite.
+// Extracting such an entry changed existing files, also without overwrite. The colon is
+// replaced now. A name chosen by the caller and names for a custom fs are refused.
 
 const { isWin } = Utils;
 
@@ -48,10 +49,24 @@ describe("extracting an entry with a colon in its name", () => {
 
         const names = ["victim.txt:hidden", "victim.txt:Zone.Identifier", "victim.txt::$DATA", "dir/new.txt:hidden"];
         for (const [method, run] of Object.entries(extract)) {
+            const isChosen = method === "extractEntryTo with a file name";
             for (const overwrite of [true, false]) {
-                it(`${method} rejects it, overwrite ${overwrite}`, async () => {
+                if (!isChosen) {
+                    it(`${method} replaces it, overwrite ${overwrite}`, async () => {
+                        for (const name of names) {
+                            await run(new Zip(craftZip([{ name, content: "hidden", method: DEFLATED }])), overwrite);
+                            const file = name.replace(/:/g, "_");
+                            const written = path.join(target, method.includes("without") ? path.basename(file) : file);
+                            expect(fs.readFileSync(written, "utf8"), name).to.equal("hidden");
+                            expect(fs.readFileSync(victim, "utf8"), name).to.equal("original");
+                        }
+                    });
+                }
+
+                it(`${method} rejects it${isChosen ? "" : " with a custom fs"}, overwrite ${overwrite}`, async () => {
+                    const options = isChosen ? {} : { fs: Object.assign({}, fs) };
                     for (const name of names) {
-                        const err = await failure(run(new Zip(craftZip([{ name, content: "hidden", method: DEFLATED }])), overwrite));
+                        const err = await failure(run(new Zip(craftZip([{ name, content: "hidden", method: DEFLATED }]), options), overwrite));
                         expect(err, name)
                             .to.be.an("error")
                             .with.property("message")
@@ -63,12 +78,13 @@ describe("extracting an entry with a colon in its name", () => {
             }
         }
 
-        it("folders are rejected as well", async () => {
+        it("folders are rejected as well with a custom fs", async () => {
             const zip = new Zip(
                 craftZip([
                     { name: "dir:hidden/", content: "", method: STORED },
                     { name: "dir:hidden/a.txt", content: "a", method: STORED }
-                ])
+                ]),
+                { fs: Object.assign({}, fs) }
             );
             expect(await failure(extract.extractAllTo(zip, true))).to.be.an("error");
             expect(await failure(extract.extractAllToAsync(zip, true))).to.be.an("error");
@@ -88,7 +104,7 @@ describe("extracting an entry with a colon in its name", () => {
         fs.writeFileSync(stream, "[ZoneTransfer]\r\nZoneId=3\r\n");
         const archive = craftZip([{ name: "victim.txt:Zone.Identifier", content: "[ZoneTransfer]\r\nZoneId=0\r\n", method: STORED }]);
         for (const run of Object.values(extract)) {
-            expect(await failure(run(new Zip(archive), true))).to.be.an("error");
+            await failure(run(new Zip(archive), true));
             expect(fs.readFileSync(stream, "utf8")).to.contain("ZoneId=3");
             expect(fs.existsSync(victim + ":renamed")).to.equal(false);
         }

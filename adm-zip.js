@@ -1,3 +1,4 @@
+const nodeFs = require("fs");
 const Utils = require("./util");
 const pth = require("path");
 const ZipEntry = require("./zipEntry");
@@ -91,6 +92,27 @@ module.exports = function (/**String*/ input, /** object */ options) {
     const _zip = new ZipFile(inBuffer, opts);
 
     const { canonical, sanitize, zipnamefix } = Utils;
+
+    // Windows does not allow these characters in names, and with a colon the content would
+    // be written to a hidden stream of another file. Replace them like other tools do. A
+    // custom file system may allow them. NUL bytes are refused on every system.
+    function replaceInvalid(/**String*/ name) {
+        return Utils.isWin && filetools.fs === nodeFs ? name.replace(/[\x01-\x1f:*?"<>|]/g, "_") : name;
+    }
+
+    // path of an extracted entry, relative to the target folder
+    const extractedName = (name) => canonical(replaceInvalid(name));
+
+    // Files that only get the same name by replacing characters would overwrite each other
+    function rejectSameNames(/**Array*/ names) {
+        const seen = new Map(); // Windows ignores the case
+        for (const name of names) {
+            const key = extractedName(name).toLowerCase();
+            const isReplaced = replaceInvalid(name) !== name;
+            if (seen.has(key) && (isReplaced || seen.get(key))) throw Utils.Errors.DUPLICATE_ENTRY(`"${name}"`);
+            seen.set(key, isReplaced);
+        }
+    }
 
     function getEntry(/**Object*/ entry) {
         if (entry && _zip) {
@@ -705,14 +727,14 @@ module.exports = function (/**String*/ input, /** object */ options) {
                 throw Utils.Errors.NO_ENTRY();
             }
 
-            var entryName = canonical(item.entryName);
+            var entryName = extractedName(item.entryName);
 
             var target = sanitize(targetPath, outFileName && !item.isDirectory ? canonical(outFileName) : maintainEntryPath ? entryName : pth.basename(entryName));
 
             if (item.isDirectory) {
-                var children = _zip.getEntryChildren(item);
+                var children = _zip.getEntryChildren(item).filter((child) => !child.isDirectory);
+                if (Utils.isWin) rejectSameNames(children.map((child) => child.entryName));
                 children.forEach(function (child) {
-                    if (child.isDirectory) return;
                     var content = child.getData();
                     if (!content) {
                         throw Utils.Errors.CANT_EXTRACT_FILE();
@@ -721,7 +743,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
                     // relative to the extracted directory (drop the directory's own
                     // prefix) instead of flattening every file to its basename, which
                     // collapsed subdirectories together (issue #306).
-                    var name = canonical(maintainEntryPath ? child.entryName : child.entryName.substring(item.entryName.length));
+                    var name = extractedName(maintainEntryPath ? child.entryName : child.entryName.substring(item.entryName.length));
                     var childName = sanitize(targetPath, name);
                     // reject writing through a pre-existing symlink inside the target
                     filetools.assertPathSafe(targetPath, childName);
@@ -792,8 +814,10 @@ module.exports = function (/**String*/ input, /** object */ options) {
             if (!_zip) throw Utils.Errors.NO_ZIP();
 
             const dirEntries = [];
-            _zip.entries.forEach(function (entry) {
-                var entryName = sanitize(targetPath, canonical(entry.entryName));
+            const entries = _zip.entries;
+            if (Utils.isWin) rejectSameNames(entries.filter((entry) => !entry.isDirectory).map((entry) => entry.entryName));
+            entries.forEach(function (entry) {
+                var entryName = sanitize(targetPath, extractedName(entry.entryName));
                 // reject writing through a pre-existing symlink inside the target
                 filetools.assertPathSafe(targetPath, entryName);
                 if (entry.isDirectory) {
@@ -846,7 +870,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
 
             targetPath = pth.resolve(targetPath);
             // convert entryName to
-            const getPath = (entry) => sanitize(targetPath, pth.normalize(canonical(entry.entryName)));
+            const getPath = (entry) => sanitize(targetPath, pth.normalize(extractedName(entry.entryName)));
             const getError = (msg, file) => new Error(msg + ': "' + file + '"');
 
             // separate directories from files
@@ -859,6 +883,14 @@ module.exports = function (/**String*/ input, /** object */ options) {
                     fileEntries.push(e);
                 }
             });
+
+            if (Utils.isWin) {
+                try {
+                    rejectSameNames(fileEntries.map((entry) => entry.entryName));
+                } catch (err) {
+                    return callback(err);
+                }
+            }
 
             // Create directory entries first synchronously
             // this prevents race condition and assures folders are there before writing files
@@ -896,7 +928,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
                     if (err) {
                         next(err);
                     } else {
-                        const entryName = pth.normalize(canonical(entry.entryName));
+                        const entryName = pth.normalize(extractedName(entry.entryName));
                         const filePath = sanitize(targetPath, entryName);
                         try {
                             // reject writing through a pre-existing symlink inside the target
