@@ -12,7 +12,13 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
         mainHeader = new Headers.MainHeader(),
         loadedEntries = false;
     var password = null;
-    const temporary = new Set();
+    // Folders that have no entry of their own but contain entries. They are created on
+    // demand: a deeply nested name has thousands of parents, so creating them all up
+    // front lets a tiny archive exhaust CPU and memory.
+    const implicitFolders = new Map();
+    const deletedFolders = new Set();
+    let loadedNames = []; // entry names as read from the archive
+    let loadedNamesSorted = false;
 
     // assign options
     const opts = options;
@@ -27,32 +33,55 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
         loadedEntries = true;
     }
 
-    function makeTemporaryFolders() {
-        const foldersList = new Set();
-
-        // Make list of all folders in file
-        for (const elem of Object.keys(entryTable)) {
-            const elements = elem.split("/");
-            elements.pop(); // filename
-            if (!elements.length) continue; // no folders
-            for (let i = 0; i < elements.length; i++) {
-                const sub = elements.slice(0, i + 1).join("/") + "/";
-                foldersList.add(sub);
-            }
+    // index of the first name inside the folder, the rest follow it
+    function findInFolder(/*String*/ folder) {
+        if (!loadedNamesSorted) {
+            loadedNames.sort();
+            loadedNamesSorted = true;
         }
-
-        // create missing folders as temporary
-        for (const elem of foldersList) {
-            if (!(elem in entryTable)) {
-                const tempfolder = new ZipEntry(opts);
-                tempfolder.entryName = elem;
-                tempfolder.attr = 0x10;
-                tempfolder.temporary = true;
-                entryList.push(tempfolder);
-                entryTable[tempfolder.entryName] = tempfolder;
-                temporary.add(tempfolder);
-            }
+        let low = 0;
+        let high = loadedNames.length;
+        while (low < high) {
+            const mid = (low + high) >>> 1;
+            if (loadedNames[mid] <= folder) low = mid + 1;
+            else high = mid;
         }
+        return low;
+    }
+
+    function getImplicitFolder(/*String*/ name) {
+        if (typeof name !== "string" || !name.endsWith("/") || deletedFolders.has(name)) return null;
+
+        let folder = implicitFolders.get(name);
+        if (!folder) {
+            const index = findInFolder(name);
+            if (index === loadedNames.length || !loadedNames[index].startsWith(name)) return null;
+            folder = new ZipEntry(opts);
+            folder.entryName = name;
+            folder.attr = 0x10;
+            folder.temporary = true;
+            implicitFolders.set(name, folder);
+        }
+        return folder;
+    }
+
+    function countImplicitFolders(/*String*/ parent) {
+        let count = 0;
+        let previous = parent;
+        for (let i = findInFolder(parent); i < loadedNames.length && loadedNames[i].startsWith(parent); i++) {
+            const name = loadedNames[i];
+            // names are sorted, so only the part that differs from the previous name
+            // can contain folders that were not counted yet
+            let pos = 0;
+            while (pos < previous.length && name[pos] === previous[pos]) pos++;
+            while ((pos = name.indexOf("/", pos)) !== -1) {
+                count++;
+                pos++;
+            }
+            if (name.endsWith("/")) count--; // has an entry of its own
+            previous = name;
+        }
+        return count;
     }
 
     function readEntries() {
@@ -91,8 +120,10 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
             entryList[i] = entry;
             entryTable[entry.entryName] = entry;
         }
-        temporary.clear();
-        makeTemporaryFolders();
+        implicitFolders.clear();
+        deletedFolders.clear();
+        loadedNames = Object.keys(entryTable);
+        loadedNamesSorted = false;
     }
 
     function readMainHeader(/*Boolean*/ readNow) {
@@ -164,7 +195,7 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
             if (!loadedEntries) {
                 readEntries();
             }
-            return entryList.filter((e) => !temporary.has(e));
+            return entryList.slice();
         },
 
         /**
@@ -201,7 +232,7 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
             if (!loadedEntries) {
                 readEntries();
             }
-            return entryTable[entryName] || null;
+            return entryTable[entryName] || getImplicitFolder(entryName);
         },
 
         /**
@@ -229,10 +260,21 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
             if (!loadedEntries) {
                 readEntries();
             }
-            const entry = entryTable[entryName];
-            const list = this.getEntryChildren(entry, withsubfolders).map((child) => child.entryName);
+            const entry = this.getEntry(entryName);
+            if (!entry) return;
+            if (!entry.isDirectory || !withsubfolders) return this.deleteEntry(entryName);
 
-            list.forEach(this.deleteEntry);
+            entryList = entryList.filter((child) => {
+                const name = child.entryName;
+                if (!name.startsWith(entryName)) return true;
+                delete entryTable[name];
+                return false;
+            });
+            loadedNames = loadedNames.filter((name) => !name.startsWith(entryName));
+            for (const name of implicitFolders.keys()) {
+                if (name.startsWith(entryName)) implicitFolders.delete(name);
+            }
+            mainHeader.totalEntries = entryList.length;
         },
 
         /**
@@ -245,6 +287,7 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
             if (!loadedEntries) {
                 readEntries();
             }
+            deletedFolders.add(entryName);
             const entry = entryTable[entryName];
             const index = entryList.indexOf(entry);
             if (index >= 0) {
@@ -291,7 +334,7 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
         getChildCount: function (entry) {
             if (entry && entry.isDirectory) {
                 const list = this.getEntryChildren(entry);
-                return list.includes(entry) ? list.length - 1 : list.length;
+                return (list.includes(entry) ? list.length - 1 : list.length) + countImplicitFolders(entry.entryName);
             }
             return 0;
         },
