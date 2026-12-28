@@ -321,6 +321,8 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
 
         setData: function (value) {
             uncompressedData = Utils.toBuffer(value, Utils.decoder.encode);
+            // new content is saved without encryption
+            if (!_isDirectory) _centralHeader.flags &= ~Utils.Constants.FLG_ENC;
             if (!_isDirectory && uncompressedData.length) {
                 _centralHeader.size = uncompressedData.length;
                 _centralHeader.method = Utils.Constants.DEFLATED;
