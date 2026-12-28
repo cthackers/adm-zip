@@ -393,71 +393,100 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
                 mainHeader.size = 0;
                 mainHeader.offset = 0;
 
-                const compress2Buffer = function (entryLists) {
-                    if (entryLists.length > 0) {
-                        const entry = entryLists.shift();
-                        const name = entry.entryName + entry.extra.toString();
-                        if (onItemStart) onItemStart(name);
-                        entry.getCompressedDataAsync(function (compressedData) {
-                            if (onItemEnd) onItemEnd(name);
-                            entry.header.offset = dindex;
+                const entries = this.entries;
+                let index = 0;
+                let entry = null;
+                let name = "";
+                let compressedData = null;
 
-                            // 1. construct local header
-                            const localHeader = entry.packLocalHeader();
+                const addEntry = function () {
+                    if (onItemEnd) onItemEnd(name);
+                    entry.header.offset = dindex;
 
-                            // 2. offsets
-                            const dataLength = localHeader.length + compressedData.length;
-                            dindex += dataLength;
+                    // 1. construct local header
+                    const localHeader = entry.packLocalHeader();
 
-                            // 3. store values in sequence
-                            dataBlock.push(localHeader);
-                            dataBlock.push(compressedData);
+                    // 2. offsets
+                    const dataLength = localHeader.length + compressedData.length;
+                    dindex += dataLength;
 
-                            // central header
-                            const centalHeader = entry.packCentralHeader();
-                            centralHeaders.push(centalHeader);
-                            mainHeader.size += centalHeader.length;
-                            totalSize += dataLength + centalHeader.length;
-                            totalEntries++;
+                    // 3. store values in sequence
+                    dataBlock.push(localHeader);
+                    dataBlock.push(compressedData);
 
-                            compress2Buffer(entryLists);
-                        });
-                    } else {
-                        totalSize += mainHeader.mainHeaderSize; // also includes zip file comment length
-                        // point to end of data and beginning of central directory first record
-                        mainHeader.offset = dindex;
-                        mainHeader.totalEntries = totalEntries;
-
-                        dindex = 0;
-                        const outBuffer = Buffer.alloc(totalSize);
-                        dataBlock.forEach(function (content) {
-                            content.copy(outBuffer, dindex); // write data blocks
-                            dindex += content.length;
-                        });
-                        centralHeaders.forEach(function (content) {
-                            content.copy(outBuffer, dindex); // write central directory entries
-                            dindex += content.length;
-                        });
-
-                        const mh = mainHeader.toBinary();
-                        if (_comment) {
-                            _comment.copy(mh, mh.length - _comment.length); // add zip file comment
-                        }
-
-                        mh.copy(outBuffer, dindex); // write main header
-
-                        // Since we update entry and main header offsets, they are no
-                        // longer valid and we have to reset content using our new buffer
-                        // (Issue 64)
-
-                        inBuffer = outBuffer;
-                        loadedEntries = false;
-
-                        onSuccess(outBuffer);
-                    }
+                    // central header
+                    const centalHeader = entry.packCentralHeader();
+                    centralHeaders.push(centalHeader);
+                    mainHeader.size += centalHeader.length;
+                    totalSize += dataLength + centalHeader.length;
+                    totalEntries++;
                 };
 
-                compress2Buffer(Array.from(this.entries));
+                const finish = function () {
+                    totalSize += mainHeader.mainHeaderSize; // also includes zip file comment length
+                    // point to end of data and beginning of central directory first record
+                    mainHeader.offset = dindex;
+                    mainHeader.totalEntries = totalEntries;
+
+                    dindex = 0;
+                    const outBuffer = Buffer.alloc(totalSize);
+                    dataBlock.forEach(function (content) {
+                        content.copy(outBuffer, dindex); // write data blocks
+                        dindex += content.length;
+                    });
+                    centralHeaders.forEach(function (content) {
+                        content.copy(outBuffer, dindex); // write central directory entries
+                        dindex += content.length;
+                    });
+
+                    const mh = mainHeader.toBinary();
+                    if (_comment) {
+                        _comment.copy(mh, mh.length - _comment.length); // add zip file comment
+                    }
+
+                    mh.copy(outBuffer, dindex); // write main header
+
+                    // Since we update entry and main header offsets, they are no
+                    // longer valid and we have to reset content using our new buffer
+                    // (Issue 64)
+
+                    inBuffer = outBuffer;
+                    loadedEntries = false;
+
+                    onSuccess(outBuffer);
+                };
+
+                // Untouched entries call back synchronously: loop over those instead of
+                // recursing, which overflows the stack on large archives.
+                const processEntries = function () {
+                    while (index < entries.length) {
+                        entry = entries[index++];
+                        name = entry.entryName + entry.extra.toString();
+                        compressedData = null;
+                        if (onItemStart) onItemStart(name);
+
+                        let waiting = false;
+                        entry.getCompressedDataAsync(function (data) {
+                            compressedData = data;
+                            if (!waiting) return;
+                            // compressed on a later tick, where the outer try block is gone
+                            try {
+                                addEntry();
+                                processEntries();
+                            } catch (e) {
+                                onFail(e);
+                            }
+                        });
+                        if (!compressedData) {
+                            waiting = true;
+                            return;
+                        }
+                        addEntry();
+                    }
+                    finish();
+                };
+
+                processEntries();
             } catch (e) {
                 onFail(e);
             }

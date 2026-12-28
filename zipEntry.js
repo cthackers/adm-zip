@@ -158,8 +158,11 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
     function compress(/*Boolean*/ async, /*Function*/ callback) {
         if ((!uncompressedData || !uncompressedData.length) && Buffer.isBuffer(input)) {
             // no data set or the data wasn't changed to require recompression
-            if (async && callback) callback(getCompressedDataFromZip());
-            return getCompressedDataFromZip();
+            // read once: the callback moves the entry to its new offset, where a second
+            // read would look for the local header in the wrong place
+            const zipData = getCompressedDataFromZip();
+            if (async && callback) callback(zipData);
+            return zipData;
         }
 
         if (uncompressedData.length && !_isDirectory) {
