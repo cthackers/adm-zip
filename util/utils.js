@@ -66,6 +66,25 @@ Utils.prototype.makeDir = function (/*String*/ folder) {
     mkdirSync(folder);
 };
 
+// Node refuses to write 2 GB or more at once
+const MAX_WRITE = 0x40000000;
+
+// Writes all of the content, a single write may stop after a part of it
+Utils.prototype.writeContent = function (/*Number*/ fd, /*Buffer*/ content) {
+    let written = 0;
+    while (written < content.length) {
+        written += this.fs.writeSync(fd, content, written, Math.min(content.length - written, MAX_WRITE), written);
+    }
+};
+
+Utils.prototype.writeContentAsync = function (/*Number*/ fd, /*Buffer*/ content, /*Function*/ callback) {
+    const write = (written) => {
+        if (!(written < content.length)) return callback();
+        this.fs.write(fd, content, written, Math.min(content.length - written, MAX_WRITE), written, (err, count) => (err ? callback(err) : write(written + count)));
+    };
+    write(0);
+};
+
 Utils.prototype.writeFileTo = function (/*String*/ path, /*Buffer*/ content, /*Boolean*/ overwrite, /*Number*/ attr) {
     const self = this;
     var stat;
@@ -90,12 +109,10 @@ Utils.prototype.writeFileTo = function (/*String*/ path, /*Buffer*/ content, /*B
         self.fs.chmodSync(path, (stat.mode & 0o777) | 0o200);
         fd = self.fs.openSync(path, "w", 0o666);
     }
-    if (fd) {
-        try {
-            self.fs.writeSync(fd, content, 0, content.length, 0);
-        } finally {
-            self.fs.closeSync(fd);
-        }
+    try {
+        self.writeContent(fd, content);
+    } finally {
+        self.fs.closeSync(fd);
     }
     if (attr) self.fs.chmodSync(path, attr);
     return true;
@@ -131,7 +148,7 @@ Utils.prototype.writeFileToAsync = function (/*String*/ path, /*Buffer*/ content
 
                 // write the content to an open descriptor, then apply the attributes
                 const writeToFd = function (fd) {
-                    self.fs.write(fd, content, 0, content.length, 0, function (writeErr) {
+                    self.writeContentAsync(fd, content, function (writeErr) {
                         self.fs.close(fd, function () {
                             // surface write failures instead of silently reporting success (issue #402)
                             if (writeErr) return callback(false);
@@ -151,14 +168,12 @@ Utils.prototype.writeFileToAsync = function (/*String*/ path, /*Buffer*/ content
                                 // Previously the retry error was ignored and an undefined fd was
                                 // passed to fs.write, throwing an uncaught ERR_INVALID_ARG_TYPE that
                                 // crashed the process (issues #470, #459, #402). Report failure instead.
-                                if (retryErr || !fd) return callback(false);
+                                if (retryErr) return callback(false);
                                 writeToFd(fd);
                             });
                         });
-                    } else if (fd) {
-                        writeToFd(fd);
                     } else {
-                        callback(false);
+                        writeToFd(fd);
                     }
                 });
             });
