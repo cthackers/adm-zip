@@ -174,7 +174,9 @@ declare class AdmZip {
 
     /**
      * Create an entry from in-memory content.
-     * For a directory, `entryName` must end in `/` and `content` should be an empty buffer.
+     * @param entryName Full path of the entry within the archive. The path of a directory must end in `/`.
+     * @param content Content of the file, text is saved as UTF-8. Use an empty buffer for a directory.
+     * @param comment Entry comment.
      * @param attr Unix permission bits as a number, or a filesystem `Stats` object.
      */
     addFile(entryName: string, content: string | Buffer | Uint8Array | ArrayBuffer, comment?: string, attr?: number | Stats): AdmZip.IZipEntry;
