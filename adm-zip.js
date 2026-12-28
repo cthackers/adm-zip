@@ -741,7 +741,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
                 throw Utils.Errors.CANT_OVERRIDE();
             }
             // The reverse operation for attr depend on method addFile()
-            const fileAttr = keepOriginalPermission ? entry.header.fileAttr : undefined;
+            const fileAttr = keepOriginalPermission ? item.header.fileAttr : undefined;
             filetools.writeFileTo(target, content, overwrite, fileAttr);
 
             return true;
