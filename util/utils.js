@@ -175,7 +175,6 @@ Utils.prototype.assertPathSafe = function (/*String*/ root, /*String*/ target) {
     // crashes async extraction. lstatSync below would throw as well, but its catch
     // would mistake that for a path that does not exist yet.
     if (target.includes("\0")) throw Errors.INVALID_FILENAME();
-    if (typeof self.fs.lstatSync !== "function") return;
 
     const resolvedRoot = pth.resolve(root);
     const resolvedTarget = pth.resolve(target);
@@ -184,6 +183,12 @@ Utils.prototype.assertPathSafe = function (/*String*/ root, /*String*/ target) {
     const rel = pth.relative(resolvedRoot, resolvedTarget);
     // Not under root: sanitize() is responsible for that case; nothing to walk.
     if (!rel || rel === ".." || rel.startsWith(".." + pth.sep) || pth.isAbsolute(rel)) return;
+
+    // On Windows "file.txt:name" is not a file of its own but a hidden stream of file.txt.
+    // It does not exist when file.txt does, so it would be added to an existing file even
+    // without overwrite, and it can hold security information (Zone.Identifier).
+    if (Utils.isWin && rel.includes(":")) throw Errors.INVALID_FILENAME();
+    if (typeof self.fs.lstatSync !== "function") return;
 
     let cur = resolvedRoot;
     for (const part of rel.split(pth.sep)) {
