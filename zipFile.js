@@ -378,14 +378,16 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
 
                 // 1. construct local header
                 const localHeader = entry.packLocalHeader();
+                const dataDescriptor = entry.header.dataDescriptorToBinary();
 
                 // 2. offsets
-                const dataLength = localHeader.length + compressedData.length;
+                const dataLength = localHeader.length + compressedData.length + dataDescriptor.length;
                 dindex += dataLength;
 
                 // 3. store values in sequence
                 dataBlock.push(localHeader);
                 dataBlock.push(compressedData);
+                dataBlock.push(dataDescriptor);
 
                 // 4. construct central header
                 const centralHeader = entry.packCentralHeader();
@@ -460,14 +462,16 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
 
                     // 1. construct local header
                     const localHeader = entry.packLocalHeader();
+                    const dataDescriptor = entry.header.dataDescriptorToBinary();
 
                     // 2. offsets
-                    const dataLength = localHeader.length + compressedData.length;
+                    const dataLength = localHeader.length + compressedData.length + dataDescriptor.length;
                     dindex += dataLength;
 
                     // 3. store values in sequence
                     dataBlock.push(localHeader);
                     dataBlock.push(compressedData);
+                    dataBlock.push(dataDescriptor);
 
                     // central header
                     const centalHeader = entry.packCentralHeader();

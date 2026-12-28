@@ -36,6 +36,16 @@ module.exports = function () {
 
     _time = Utils.fromDate2DOS(new Date());
 
+    // The password of an encrypted entry is verified against its time when bit 3 (data
+    // descriptor) is set and against its crc otherwise, so the bit has to stay as it was
+    // when the entry was encrypted.
+    const needsDescriptor = () => (_flags & Constants.FLG_ENC) !== 0 && (_flags & Constants.FLG_DESC) !== 0;
+
+    // For all other entries clear bit 3: the real crc-32 and sizes are written into the
+    // headers and no descriptor follows the data. Leaving the flag set would make the
+    // output unreadable (see issue #555).
+    const flagsToWrite = () => (needsDescriptor() ? _flags : _flags & ~Constants.FLG_DESC);
+
     return {
         get made() {
             return _verMade;
@@ -302,11 +312,7 @@ module.exports = function () {
             // version needed to extract
             data.writeUInt16LE(_version, Constants.LOCVER);
             // general purpose bit flag
-            // clear bit 3 (data descriptor): we always write the real crc-32
-            // and sizes into this local header, so no trailing descriptor is
-            // emitted. Leaving the flag set would make the output unreadable
-            // (see issue #555).
-            data.writeUInt16LE(_flags & ~Constants.FLG_DESC, Constants.LOCFLG);
+            data.writeUInt16LE(flagsToWrite(), Constants.LOCFLG);
             // compression method
             data.writeUInt16LE(_method, Constants.LOCHOW);
             // modification time (2 bytes time, 2 bytes date)
@@ -324,6 +330,22 @@ module.exports = function () {
             return data;
         },
 
+        // follows the compressed data, empty for entries that don't need it
+        dataDescriptorToBinary: function () {
+            if (!needsDescriptor()) return Buffer.alloc(0);
+            // EXT header size (16 bytes)
+            const data = Buffer.alloc(Constants.EXTHDR);
+            // "PK\007\008"
+            data.writeUInt32LE(Constants.EXTSIG, 0);
+            // uncompressed file crc-32 value
+            data.writeUInt32LE(_crc, Constants.EXTCRC);
+            // compressed size
+            data.writeUInt32LE(_compressedSize, Constants.EXTSIZ);
+            // uncompressed size
+            data.writeUInt32LE(_size, Constants.EXTLEN);
+            return data;
+        },
+
         centralHeaderToBinary: function () {
             // CEN header size (46 bytes)
             var data = Buffer.alloc(Constants.CENHDR + _fnameLen + _extraLen + _comLen);
@@ -334,9 +356,7 @@ module.exports = function () {
             // version needed to extract
             data.writeUInt16LE(_version, Constants.CENVER);
             // encrypt, decrypt flags
-            // clear bit 3 (data descriptor) to match the local header we emit
-            // (real crc/sizes are written, no descriptor follows the data) — issue #555
-            data.writeUInt16LE(_flags & ~Constants.FLG_DESC, Constants.CENFLG);
+            data.writeUInt16LE(flagsToWrite(), Constants.CENFLG);
             // compression method
             data.writeUInt16LE(_method, Constants.CENHOW);
             // modification time (2 bytes time, 2 bytes date)
