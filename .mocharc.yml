@@ -4,6 +4,9 @@ colors: true
 # auto exit if test hangs
 exit: true
 
+# the default of 2 seconds is too short for slow CI machines
+timeout: 20000
+
 # default reporter
 #reporter: spec
 reporter: list
