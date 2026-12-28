@@ -29,16 +29,19 @@ module.exports = function (/**String*/ input, /** object */ options) {
 
     // test input variable
     if (input && "object" === typeof input) {
-        // if value is not buffer we accept it to be object with options
-        if (!(input instanceof Uint8Array)) {
+        // if value is not zip data we accept it to be object with options
+        if (!(input instanceof Uint8Array || input instanceof ArrayBuffer)) {
             Object.assign(opts, input);
             input = opts.input ? opts.input : undefined;
             if (opts.input) delete opts.input;
         }
 
-        // if input is buffer
-        if (Buffer.isBuffer(input)) {
-            inBuffer = input;
+        // wrap the data without copying it
+        if (input instanceof ArrayBuffer) input = Buffer.from(input);
+
+        // if input is buffer or Uint8Array
+        if (Buffer.isBuffer(input) || input instanceof Uint8Array) {
+            inBuffer = Buffer.isBuffer(input) ? input : Buffer.from(input.buffer, input.byteOffset, input.byteLength);
             opts.method = Utils.Constants.BUFFER;
             input = undefined;
         }
