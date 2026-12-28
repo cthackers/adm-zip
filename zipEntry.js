@@ -12,6 +12,7 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
         _extra = Buffer.alloc(0),
         _extralocal = Buffer.alloc(0),
         _efs = true,
+        aes = null, // how the data is encrypted, from the AES extra field
         // stored in the DOS encoding instead of UTF-8
         isDosName = false,
         isDosComment = false;
@@ -53,6 +54,10 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
     }
 
     function crc32OK(data) {
+        // Version 2 of the AES format has no crc-32. The data was authenticated already, but
+        // not the headers, which tell how to unpack it.
+        if (isAes() && aes.version === 2) return data.length === _centralHeader.size;
+
         // When bit 3 (0x08) of the general-purpose flags is set, the crc-32 and
         // sizes were unknown when the local file header was written, so that
         // header carries placeholder zeros and the real values are repeated in a
@@ -72,13 +77,22 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
         return Utils.crc32(data) === expectedCrc;
     }
 
+    const isAes = () => _centralHeader.encrypted && _centralHeader.method === Constants.AES_ENCRYPT;
+
     function getDecryptedData(/*String, Buffer*/ pass) {
         const data = getCompressedDataFromZip();
-        if (!data.length || !_centralHeader.encrypted) return data;
+        const { size } = _centralHeader;
+        if (!_centralHeader.encrypted || (!data.length && !(isAes() && size))) return data;
         if ("string" !== typeof pass && !Buffer.isBuffer(pass)) {
             throw Utils.Errors.INVALID_PASS_PARAM();
         }
-        return Methods.ZipCrypto.decrypt(data, _centralHeader, pass);
+        if (!isAes()) return Methods.ZipCrypto.decrypt(data, _centralHeader, pass);
+        if (!aes) throw Utils.Errors.UNKNOWN_ENCRYPTION();
+        const content = Methods.Aes.decrypt(data, aes.strength, pass);
+        // The headers are not authenticated, and option maxSize relies on the declared size.
+        // Compressed content is compared after unpacking it.
+        if (content.length !== size && (aes.method === Constants.STORED || !content.length)) throw Utils.Errors.DAMAGED_ENCRYPTION();
+        return content;
     }
 
     function decompress(/*Boolean*/ async, /*Function*/ callback, /*String, Buffer*/ pass) {
@@ -117,7 +131,7 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
 
         var data;
 
-        switch (_centralHeader.method) {
+        switch (isAes() ? aes.method : _centralHeader.method) {
             case Utils.Constants.STORED:
                 // STORED entries are not compressed, so the uncompressed output is
                 // exactly the bytes present in the archive. Allocate from the real
@@ -225,6 +239,7 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
     }
 
     function parseExtra(data) {
+        aes = null;
         try {
             var offset = 0;
             var signature, size, part;
@@ -237,11 +252,22 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
                 offset += size;
                 if (Constants.ID_ZIP64 === signature) {
                     parseZip64ExtendedInformation(part);
+                } else if (Constants.ID_AES === signature) {
+                    parseAes(part);
                 }
             }
         } catch (error) {
             throw Utils.Errors.EXTRA_FIELD_PARSE_ERROR();
         }
+    }
+
+    // version, "AE", strength of the key and the real compression method
+    function parseAes(data) {
+        if (data.length < 7) return;
+        const version = data.readUInt16LE(0);
+        const strength = data[4];
+        if ((version !== 1 && version !== 2) || data.toString("latin1", 2, 4) !== "AE" || strength < 1 || strength > 3) return;
+        aes = { version, strength, method: data.readUInt16LE(5) };
     }
 
     // Override header field values with values from the ZIP64 extra field. It only has the
@@ -270,10 +296,16 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
             values.forEach((value, i) => Utils.writeBigUInt64LE(field, value, 4 + i * 8));
             parts.push(field);
         }
+        parts.push(removeField(extra, Constants.ID_ZIP64));
+        return Buffer.concat(parts);
+    }
+
+    function removeField(/*Buffer*/ extra, /*Number*/ id) {
+        const parts = [];
         let offset = 0;
         while (offset + 4 <= extra.length) {
             const end = offset + 4 + extra.readUInt16LE(offset + 2);
-            if (extra.readUInt16LE(offset) !== Constants.ID_ZIP64) parts.push(extra.slice(offset, end));
+            if (extra.readUInt16LE(offset) !== id) parts.push(extra.slice(offset, end));
             offset = end;
         }
         parts.push(extra.slice(offset)); // padding
@@ -354,6 +386,12 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
             uncompressedData = Utils.toBuffer(value, Utils.decoder.encode);
             // new content is saved without encryption
             if (!_isDirectory) _centralHeader.flags &= ~Utils.Constants.FLG_ENC;
+            if (aes) {
+                aes = null;
+                _extra = removeField(_extra, Constants.ID_AES);
+                _extralocal = removeField(_extralocal, Constants.ID_AES);
+                _centralHeader.extraLength = _extra.length;
+            }
             if (!_isDirectory && uncompressedData.length) {
                 _centralHeader.size = uncompressedData.length;
                 _centralHeader.method = Utils.Constants.DEFLATED;

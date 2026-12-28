@@ -447,6 +447,8 @@ Utils.methodToString = function (/*Number*/ method) {
             return "STORED (" + method + ")";
         case Constants.DEFLATED:
             return "DEFLATED (" + method + ")";
+        case Constants.AES_ENCRYPT:
+            return "AES (" + method + ")";
         default:
             return "UNSUPPORTED (" + method + ")";
     }

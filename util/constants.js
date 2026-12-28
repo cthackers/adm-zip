@@ -132,6 +132,7 @@ module.exports = {
     ID_IBM1          : 0x0065,
     ID_IBM2          : 0x0066,
     ID_POSZIP        : 0x4690,
+    ID_AES           : 0x9901,
 
     EF_ZIP64_OR_32   : 0xffffffff,
     EF_ZIP64_OR_16   : 0xffff,

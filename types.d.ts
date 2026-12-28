@@ -210,8 +210,9 @@ declare class AdmZip {
     extractAllTo(targetPath: string, overwrite?: boolean, keepOriginalPermission?: boolean, pass?: string | Buffer): void;
 
     /** Asynchronously extract the entire archive to disk. Returns a Promise when no callback is given. */
-    extractAllToAsync(targetPath: string, overwrite?: boolean, keepOriginalPermission?: boolean): Promise<void>;
+    extractAllToAsync(targetPath: string, overwrite?: boolean, keepOriginalPermission?: boolean, pass?: string | Buffer): Promise<void>;
     extractAllToAsync(targetPath: string, overwrite: boolean, keepOriginalPermission: boolean, callback: (error?: Error) => void): void;
+    extractAllToAsync(targetPath: string, overwrite: boolean, keepOriginalPermission: boolean, pass: string | Buffer | undefined, callback: (error?: Error) => void): void;
 
     /** Write the archive to disk (uses the constructor filename if none supplied). */
     writeZip(targetFileName?: string, callback?: (error: Error | null) => void): void;

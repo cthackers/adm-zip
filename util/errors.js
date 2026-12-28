@@ -47,6 +47,8 @@ const errors = {
     ZIP64_VALUE_TOO_LARGE: "Zip64 value exceeds the maximum safe integer",
     INVALID_PASS_PARAM: "Incompatible password parameter",
     WRONG_PASSWORD: "Wrong Password",
+    DAMAGED_ENCRYPTION: "Encrypted data is damaged or the password is wrong",
+    UNKNOWN_ENCRYPTION: "Invalid/unsupported encryption",
 
     /* ADM-ZIP */
     COMMENT_TOO_LONG: "Comment is too long", // Comment can be max 65535 bytes long (NOTE: some non-US characters may take more space)

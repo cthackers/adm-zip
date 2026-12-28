@@ -7,6 +7,7 @@ const Extractor = require("./util/extractor");
 
 const get_Bool = (...val) => Utils.findLast(val, (c) => typeof c === "boolean");
 const get_Str = (...val) => Utils.findLast(val, (c) => typeof c === "string");
+const get_Pass = (...val) => Utils.findLast(val, (c) => typeof c === "string" || Buffer.isBuffer(c));
 const get_Fun = (...val) => Utils.findLast(val, (c) => typeof c === "function");
 
 const defaultOptions = {
@@ -735,7 +736,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
                 var children = _zip.getEntryChildren(item).filter((child) => !child.isDirectory);
                 if (Utils.isWin) rejectSameNames(children.map((child) => child.entryName));
                 children.forEach(function (child) {
-                    var content = child.getData();
+                    var content = child.getData(_zip.password);
                     if (!content) {
                         throw Utils.Errors.CANT_EXTRACT_FILE();
                     }
@@ -809,7 +810,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
          */
         extractAllTo: function (targetPath, overwrite, keepOriginalPermission, pass) {
             keepOriginalPermission = get_Bool(false, keepOriginalPermission);
-            pass = get_Str(keepOriginalPermission, pass);
+            pass = get_Pass(keepOriginalPermission, pass);
             overwrite = get_Bool(false, overwrite);
             if (!_zip) throw Utils.Errors.NO_ZIP();
 
@@ -846,15 +847,17 @@ module.exports = function (/**String*/ input, /** object */ options) {
          *                  Default is FALSE
          * @param {boolean} [keepOriginalPermission=false] The file will be set as the permission from the entry if this is true.
          *                  Default is FALSE
-         * @param {function} callback The callback will be executed when all entries are extracted successfully or any error is thrown.
+         * @param {string|Buffer} [pass] password. The callback can also be passed in its place
+         * @param {function} [callback] The callback will be executed when all entries are extracted successfully or any error is thrown.
          */
-        extractAllToAsync: function (targetPath, overwrite, keepOriginalPermission, callback) {
-            callback = get_Fun(overwrite, keepOriginalPermission, callback);
+        extractAllToAsync: function (targetPath, overwrite, keepOriginalPermission, pass, callback) {
+            callback = get_Fun(overwrite, keepOriginalPermission, pass, callback);
+            pass = get_Pass(keepOriginalPermission, pass);
             keepOriginalPermission = get_Bool(false, keepOriginalPermission);
             overwrite = get_Bool(false, overwrite);
             if (!callback) {
                 return new Promise((resolve, reject) => {
-                    this.extractAllToAsync(targetPath, overwrite, keepOriginalPermission, function (err) {
+                    this.extractAllToAsync(targetPath, overwrite, keepOriginalPermission, pass, function (err) {
                         if (err) {
                             reject(err);
                         } else {
@@ -948,7 +951,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
                                     next(succ ? undefined : getError("Unable to write file", filePath));
                                 });
                             }
-                        });
+                        }, pass);
                     }
                 };
             }, done)();
