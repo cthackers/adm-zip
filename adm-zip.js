@@ -665,7 +665,9 @@ module.exports = function (/**String*/ input, /** object */ options) {
         addFile: function (entryName, content, comment, attr) {
             entryName = zipnamefix(entryName);
             let entry = _zip.getEntry(entryName, false);
-            const update = entry != null;
+            // An entry stored under a name that only resolves to this one
+            // ("./a.txt") is replaced below, so the saved name is the clean one.
+            const update = entry != null && entry.entryName === entryName;
 
             // prepare new entry
             if (!update) {

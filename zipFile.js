@@ -369,7 +369,15 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
             if (!loadedEntries) {
                 readEntries();
             }
-            return entryTable[entryName] || (implicit ? getImplicitFolder(entryName) : null);
+            if (entryTable[entryName]) return entryTable[entryName];
+            // Entries may be stored under a name that resolves to another one
+            // ("./a.txt", "dir\\b.txt"), and callers may ask by either spelling:
+            // the one in the archive or the one it is extracted to.
+            const resolved = Utils.zipnamefix(entryName);
+            const alias = unusualNames.get(resolved) || unusualNames.get(entryName);
+            if (alias && entryTable[alias]) return entryTable[alias];
+            if (entryTable[resolved]) return entryTable[resolved];
+            return implicit ? getImplicitFolder(entryName) || getImplicitFolder(resolved) : null;
         },
 
         /**
