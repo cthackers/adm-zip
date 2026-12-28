@@ -79,4 +79,17 @@ describe("async decompression errors - CVE-2026-144590", () => {
             });
         });
     }
+
+    for (const content of ["", "hello"]) {
+        it(`a callback that throws is not called again, ${content ? "stored" : "empty"} entry`, () => {
+            const entry = new Zip(craftZip([{ name: "a.txt", content, method: STORED }])).getEntry("a.txt");
+            const calls = [];
+            const callback = (...args) => {
+                calls.push(args);
+                throw new Error("from the callback");
+            };
+            expect(() => entry.getDataAsync(callback)).to.throw("from the callback");
+            expect(calls).to.eql([[Buffer.from(content)]]);
+        });
+    }
 });

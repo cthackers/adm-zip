@@ -86,13 +86,7 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
         try {
             compressedData = getCompressedDataFromZip();
 
-            if (compressedData.length === 0) {
-                // File is empty, nothing to decompress.
-                if (async && callback) callback(compressedData);
-                return compressedData;
-            }
-
-            if (_centralHeader.encrypted) {
+            if (compressedData.length && _centralHeader.encrypted) {
                 if ("string" !== typeof pass && !Buffer.isBuffer(pass)) {
                     throw Utils.Errors.INVALID_PASS_PARAM();
                 }
@@ -108,6 +102,13 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
                 return Buffer.alloc(0);
             }
             throw err;
+        }
+
+        if (compressedData.length === 0) {
+            // File is empty, nothing to decompress. Not inside of the try block: an error
+            // thrown by the callback would call it again.
+            if (async && callback) callback(compressedData);
+            return compressedData;
         }
 
         var data;
