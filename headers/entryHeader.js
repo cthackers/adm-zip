@@ -31,6 +31,8 @@ module.exports = function () {
 
     // casting
     const uint32 = (val) => Math.max(0, val) >>> 0;
+    // zip64 sizes and offsets
+    const uint53 = (val) => Math.min(Math.max(0, Math.trunc(val) || 0), Number.MAX_SAFE_INTEGER);
     const uint16 = (val) => Math.max(0, val) & 0xffff;
     const uint8 = (val) => Math.max(0, val) & 0xff;
 
@@ -45,6 +47,14 @@ module.exports = function () {
     // headers and no descriptor follows the data. Leaving the flag set would make the
     // output unreadable (see issue #555).
     const flagsToWrite = () => (needsDescriptor() ? _flags : _flags & ~Constants.FLG_DESC);
+
+    // Values that don't fit in 32 bits are written as 0xFFFFFFFF, the real value follows in
+    // the zip64 extra field. A local header has to have both sizes there or none.
+    const isLarge = (val) => val >= Constants.EF_ZIP64_OR_32;
+    const hasLargeSize = () => isLarge(_size) || isLarge(_compressedSize);
+    const to32Bits = (val) => (isLarge(val) ? Constants.EF_ZIP64_OR_32 : val);
+    // zip64 needs version 4.5
+    const versionToWrite = () => (hasLargeSize() || isLarge(_offset) ? Math.max(_version, 45) : _version);
 
     return {
         get made() {
@@ -134,14 +144,14 @@ module.exports = function () {
             return _compressedSize;
         },
         set compressedSize(val) {
-            _compressedSize = uint32(val);
+            _compressedSize = uint53(val);
         },
 
         get size() {
             return _size;
         },
         set size(val) {
-            _size = uint32(val);
+            _size = uint53(val);
         },
 
         get fileNameLength() {
@@ -207,7 +217,16 @@ module.exports = function () {
             return _offset;
         },
         set offset(val) {
-            _offset = uint32(val);
+            _offset = uint53(val);
+        },
+
+        // values for the zip64 extra field, in the order the format requires
+        get zip64Values() {
+            return [_size, _compressedSize, _offset].filter(isLarge);
+        },
+
+        get zip64LocalValues() {
+            return hasLargeSize() ? [_size, _compressedSize] : [];
         },
 
         get encrypted() {
@@ -310,7 +329,7 @@ module.exports = function () {
             // "PK\003\004"
             data.writeUInt32LE(Constants.LOCSIG, 0);
             // version needed to extract
-            data.writeUInt16LE(_version, Constants.LOCVER);
+            data.writeUInt16LE(versionToWrite(), Constants.LOCVER);
             // general purpose bit flag
             data.writeUInt16LE(flagsToWrite(), Constants.LOCFLG);
             // compression method
@@ -320,9 +339,9 @@ module.exports = function () {
             // uncompressed file crc-32 value
             data.writeUInt32LE(_crc, Constants.LOCCRC);
             // compressed size
-            data.writeUInt32LE(_compressedSize, Constants.LOCSIZ);
+            data.writeUInt32LE(hasLargeSize() ? Constants.EF_ZIP64_OR_32 : _compressedSize, Constants.LOCSIZ);
             // uncompressed size
-            data.writeUInt32LE(_size, Constants.LOCLEN);
+            data.writeUInt32LE(hasLargeSize() ? Constants.EF_ZIP64_OR_32 : _size, Constants.LOCLEN);
             // filename length
             data.writeUInt16LE(_fnameLen, Constants.LOCNAM);
             // extra field length
@@ -333,12 +352,18 @@ module.exports = function () {
         // follows the compressed data, empty for entries that don't need it
         dataDescriptorToBinary: function () {
             if (!needsDescriptor()) return Buffer.alloc(0);
-            // EXT header size (16 bytes)
-            const data = Buffer.alloc(Constants.EXTHDR);
+            // EXT header size (16 bytes), with zip64 both sizes have 8 bytes instead of 4
+            const isZip64 = hasLargeSize();
+            const data = Buffer.alloc(Constants.EXTHDR + (isZip64 ? 8 : 0));
             // "PK\007\008"
             data.writeUInt32LE(Constants.EXTSIG, 0);
             // uncompressed file crc-32 value
             data.writeUInt32LE(_crc, Constants.EXTCRC);
+            if (isZip64) {
+                Utils.writeBigUInt64LE(data, _compressedSize, Constants.EXTSIZ);
+                Utils.writeBigUInt64LE(data, _size, Constants.EXTSIZ + 8);
+                return data;
+            }
             // compressed size
             data.writeUInt32LE(_compressedSize, Constants.EXTSIZ);
             // uncompressed size
@@ -354,7 +379,7 @@ module.exports = function () {
             // version made by
             data.writeUInt16LE(_verMade, Constants.CENVEM);
             // version needed to extract
-            data.writeUInt16LE(_version, Constants.CENVER);
+            data.writeUInt16LE(versionToWrite(), Constants.CENVER);
             // encrypt, decrypt flags
             data.writeUInt16LE(flagsToWrite(), Constants.CENFLG);
             // compression method
@@ -364,9 +389,9 @@ module.exports = function () {
             // uncompressed file crc-32 value
             data.writeUInt32LE(_crc, Constants.CENCRC);
             // compressed size
-            data.writeUInt32LE(_compressedSize, Constants.CENSIZ);
+            data.writeUInt32LE(to32Bits(_compressedSize), Constants.CENSIZ);
             // uncompressed size
-            data.writeUInt32LE(_size, Constants.CENLEN);
+            data.writeUInt32LE(to32Bits(_size), Constants.CENLEN);
             // filename length
             data.writeUInt16LE(_fnameLen, Constants.CENNAM);
             // extra field length
@@ -380,7 +405,7 @@ module.exports = function () {
             // external file attributes
             data.writeUInt32LE(_attr, Constants.CENATX);
             // LOC header offset
-            data.writeUInt32LE(_offset, Constants.CENOFF);
+            data.writeUInt32LE(to32Bits(_offset), Constants.CENOFF);
             return data;
         },
 

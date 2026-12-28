@@ -486,10 +486,11 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
                 totalEntries++;
             }
 
-            totalSize += mainHeader.mainHeaderSize; // also includes zip file comment length
             // point to end of data and beginning of central directory first record
             mainHeader.offset = dindex;
             mainHeader.totalEntries = totalEntries;
+            // also includes zip file comment length, known only now: zip64 needs more space
+            totalSize += mainHeader.mainHeaderSize;
 
             dindex = 0;
             const outBuffer = Buffer.alloc(totalSize);
@@ -571,10 +572,11 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
                 };
 
                 const finish = function () {
-                    totalSize += mainHeader.mainHeaderSize; // also includes zip file comment length
                     // point to end of data and beginning of central directory first record
                     mainHeader.offset = dindex;
                     mainHeader.totalEntries = totalEntries;
+                    // also includes zip file comment length, known only now: zip64 needs more space
+                    totalSize += mainHeader.mainHeaderSize;
 
                     dindex = 0;
                     const outBuffer = Buffer.alloc(totalSize);

@@ -240,34 +240,40 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
         }
     }
 
-    //Override header field values with values from the ZIP64 extra field
+    // Override header field values with values from the ZIP64 extra field. It only has the
+    // values whose header field is 0xFFFFFFFF, always in this order, so the position of a
+    // value depends on the ones before it (APPNOTE 4.5.3).
     function parseZip64ExtendedInformation(data) {
-        var size, compressedSize, offset, diskNumStart;
+        let position = 0;
+        for (const field of ["size", "compressedSize", "offset"]) {
+            if (_centralHeader[field] !== Constants.EF_ZIP64_OR_32) continue;
+            _centralHeader[field] = readUInt64LE(data, position);
+            position += 8;
+        }
+        if (_centralHeader.diskNumStart === Constants.EF_ZIP64_OR_16 && data.length >= position + 4) {
+            _centralHeader.diskNumStart = data.readUInt32LE(position);
+        }
+    }
 
-        if (data.length >= Constants.EF_ZIP64_SCOMP) {
-            size = readUInt64LE(data, Constants.EF_ZIP64_SUNCOMP);
-            if (_centralHeader.size === Constants.EF_ZIP64_OR_32) {
-                _centralHeader.size = size;
-            }
+    // Replaces the ZIP64 extra field: the one that was read has the values from before
+    function updateZip64(/*Buffer*/ extra, /*Number[]*/ values) {
+        if (!extra.length && !values.length) return extra;
+        const parts = [];
+        if (values.length) {
+            const field = Buffer.alloc(4 + values.length * 8);
+            field.writeUInt16LE(Constants.ID_ZIP64, 0);
+            field.writeUInt16LE(values.length * 8, 2);
+            values.forEach((value, i) => Utils.writeBigUInt64LE(field, value, 4 + i * 8));
+            parts.push(field);
         }
-        if (data.length >= Constants.EF_ZIP64_RHO) {
-            compressedSize = readUInt64LE(data, Constants.EF_ZIP64_SCOMP);
-            if (_centralHeader.compressedSize === Constants.EF_ZIP64_OR_32) {
-                _centralHeader.compressedSize = compressedSize;
-            }
+        let offset = 0;
+        while (offset + 4 <= extra.length) {
+            const end = offset + 4 + extra.readUInt16LE(offset + 2);
+            if (extra.readUInt16LE(offset) !== Constants.ID_ZIP64) parts.push(extra.slice(offset, end));
+            offset = end;
         }
-        if (data.length >= Constants.EF_ZIP64_DSN) {
-            offset = readUInt64LE(data, Constants.EF_ZIP64_RHO);
-            if (_centralHeader.offset === Constants.EF_ZIP64_OR_32) {
-                _centralHeader.offset = offset;
-            }
-        }
-        if (data.length >= Constants.EF_ZIP64_DSN + 4) {
-            diskNumStart = data.readUInt32LE(Constants.EF_ZIP64_DSN);
-            if (_centralHeader.diskNumStart === Constants.EF_ZIP64_OR_16) {
-                _centralHeader.diskNumStart = diskNumStart;
-            }
-        }
+        parts.push(extra.slice(offset)); // padding
+        return Buffer.concat(parts);
     }
 
     return {
@@ -394,6 +400,7 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
 
         packCentralHeader: function () {
             _centralHeader.flags_efs = this.efs;
+            _extra = updateZip64(_extra, _centralHeader.zip64Values);
             _centralHeader.extraLength = _extra.length;
             // 1. create header (buffer)
             var header = _centralHeader.centralHeaderToBinary();
@@ -412,6 +419,7 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
         packLocalHeader: function () {
             let addpos = 0;
             _centralHeader.flags_efs = this.efs;
+            _extralocal = updateZip64(_extralocal, _centralHeader.zip64LocalValues);
             _centralHeader.extraLocalLength = _extralocal.length;
             // 1. construct local header Buffer
             const localHeaderBuf = _centralHeader.localHeaderToBinary();

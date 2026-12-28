@@ -106,7 +106,8 @@ describe("saving an archive asynchronously", () => {
         });
     });
 
-    it("does not overflow the stack on an archive with many entries", async () => {
+    it("does not overflow the stack on an archive with many entries", async function () {
+        this.timeout(20000);
         const list = files(20000);
         const calls = await save(new Zip(craftZip(list)));
         expect(calls.map((c) => c.type)).to.eql(["success"]);

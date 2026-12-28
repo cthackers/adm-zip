@@ -8,12 +8,12 @@ module.exports = function (/*Buffer*/ inbuf, /*number*/ expectedLength) {
     // the cap: a genuinely empty entry inflates to 0 bytes, so a 1-byte floor
     // still lets it through while stopping a bomb that lies about its size
     // (GHSA-rcw4-f5rp-g42v). zlib requires maxOutputLength >= 1.
-    const maxOutputLength = expectedLength > 0 ? expectedLength : 1;
+    // Neither zlib nor Buffer accept more than the largest possible buffer.
+    const maxOutputLength = Math.min(expectedLength > 0 ? expectedLength : 1, kMaxLength);
 
     return {
         inflate: function () {
-            // zlib refuses limits above the largest possible buffer
-            const data = zlib.inflateRawSync(inbuf, { maxOutputLength: Math.min(maxOutputLength, kMaxLength) });
+            const data = zlib.inflateRawSync(inbuf, { maxOutputLength });
             // Node before 14.5 ignores maxOutputLength
             if (data.length > maxOutputLength) throw Errors.MAX_OUTPUT_EXCEEDED();
             return data;
