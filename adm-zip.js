@@ -115,6 +115,8 @@ module.exports = function (/**String*/ input, /** object */ options) {
             // if filter is RegExp wrap it
             return (function (rx) {
                 return function (filename) {
+                    // with the g or y flag test() continues where the last match ended
+                    rx.lastIndex = 0;
                     return rx.test(filename);
                 };
             })(filterfn);
@@ -382,8 +384,9 @@ module.exports = function (/**String*/ input, /** object */ options) {
                         self.addFile(zipPath, data, comment, stats);
                         return setImmediate(callback, undefined, true);
                     });
-                } else if (stats.isDirectory()) {
-                    zipPath += filetools.sep;
+                } else {
+                    // named pipes and other special files are added without content
+                    if (stats.isDirectory()) zipPath += filetools.sep;
                     self.addFile(zipPath, Buffer.alloc(0), comment, stats);
                     return setImmediate(callback, undefined, true);
                 }
@@ -449,7 +452,12 @@ module.exports = function (/**String*/ input, /** object */ options) {
                 } else if (err) {
                     callback(undefined, err);
                 } else {
-                    var items = filetools.findFiles(localPath);
+                    var items;
+                    try {
+                        items = filetools.findFiles(localPath);
+                    } catch (er) {
+                        return callback(undefined, er);
+                    }
                     var i = -1;
 
                     var next = function () {
@@ -459,7 +467,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
                             var p = relativePath(localPath, filepath).split("\\").join("/"); //windows fix
                             if (filter(p)) {
                                 filetools.fs.stat(filepath, function (er0, stats) {
-                                    if (er0) callback(undefined, er0);
+                                    if (er0) return callback(undefined, er0);
                                     if (stats.isFile()) {
                                         filetools.fs.readFile(filepath, function (er1, data) {
                                             if (er1) {
@@ -470,7 +478,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
                                             }
                                         });
                                     } else {
-                                        self.addFile(zipPath + p + "/", Buffer.alloc(0), "", stats);
+                                        self.addFile(zipPath + p + (stats.isDirectory() ? "/" : ""), Buffer.alloc(0), "", stats);
                                         next();
                                     }
                                 });
@@ -510,17 +518,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
             const localPath = pth.resolve(options.localPath);
             let { zipPath, filter, namefix } = options;
 
-            if (filter instanceof RegExp) {
-                filter = (function (rx) {
-                    return function (filename) {
-                        return rx.test(filename);
-                    };
-                })(filter);
-            } else if ("function" !== typeof filter) {
-                filter = function () {
-                    return true;
-                };
-            }
+            filter = filenameFilter(filter);
 
             // fix ZipPath
             zipPath = zipPath ? fixPath(zipPath) : "";
