@@ -21,6 +21,9 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
     let loadedNamesSorted = false;
     const unusualNames = new Map(); // files like "./a.txt", by the name they are extracted to
 
+    let directoryEnd = 0; // where the central directory has to end
+    let ambiguous = false; // there are several END headers to choose from
+
     // assign options
     const opts = options;
 
@@ -85,11 +88,33 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
         return count;
     }
 
+    function hasSignature(/*Number*/ position, /*Number*/ signature) {
+        return position >= 0 && position + 4 <= inBuffer.length && inBuffer.readUInt32LE(position) === signature;
+    }
+
+    // Tools find the central directory by its offset or by its size (it ends at the END
+    // header), and its last entry by the number of entries or by the size. An archive where
+    // that makes a difference shows other entries to a virus scanner than it extracts.
+    // Wrong values that leave only one way to read the archive are accepted.
+    function hasAmbiguousStart() {
+        const { diskEntries, totalEntries, size, offset } = mainHeader;
+        if (ambiguous || diskEntries !== totalEntries) return true;
+        if (diskEntries > 0 && size === 0) return true;
+        const start = directoryEnd - size;
+        const { CENSIG } = Utils.Constants;
+        return start !== offset && hasSignature(start, CENSIG) && (diskEntries === 0 || hasSignature(offset, CENSIG));
+    }
+
+    function hasAmbiguousEnd(/*Number*/ end) {
+        return end > directoryEnd || (end < directoryEnd && hasSignature(end, Utils.Constants.CENSIG));
+    }
+
     function readEntries() {
         entryTable = Object.create(null);
         if (mainHeader.diskEntries > (inBuffer.length - mainHeader.offset) / Utils.Constants.CENHDR) {
             throw Utils.Errors.DISK_ENTRY_TOO_LARGE();
         }
+        if (hasAmbiguousStart()) throw Utils.Errors.AMBIGUOUS_DIRECTORY();
         entryList = new Array(mainHeader.diskEntries); // total number of entries
         const files = new Set();
         unusualNames.clear();
@@ -127,6 +152,7 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
             entryList[i] = entry;
             entryTable[name] = entry;
         }
+        if (hasAmbiguousEnd(index)) throw Utils.Errors.AMBIGUOUS_DIRECTORY();
         implicitFolders.clear();
         deletedFolders.clear();
         loadedNames = Object.keys(entryTable);
@@ -137,48 +163,68 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
     }
 
     function readMainHeader(/*Boolean*/ readNow) {
-        var i = inBuffer.length - Utils.Constants.ENDHDR, // END header size
-            max = Math.max(0, i - 0xffff), // 0xFFFF is the max zip file comment length
-            n = max,
-            endStart = inBuffer.length,
-            endOffset = -1, // Start offset of the END header
-            commentEnd = 0;
+        const { ENDHDR, ENDSIG, ENDCOM, ENDSUB, ENDTOT, ENDSIZ, ENDOFF, END64HDR, END64SIG, END64OFF, ZIP64HDR, ZIP64SIG, ZIP64SIZE, ZIP64LEAD } = Utils.Constants;
 
         // option to search header form entire file
         const trailingSpace = typeof opts.trailingSpace === "boolean" ? opts.trailingSpace : false;
-        if (trailingSpace) max = 0;
+        // 0xFFFF is the max zip file comment length
+        const searchStart = trailingSpace ? 0 : Math.max(0, inBuffer.length - ENDHDR - 0xffff);
+        const searched = inBuffer.slice(searchStart);
+        const findBefore = (signature, /*Number*/ position) => {
+            if (position < searchStart) return -1;
+            const bytes = Buffer.alloc(4);
+            bytes.writeUInt32LE(signature, 0);
+            const index = searched.lastIndexOf(bytes, position - searchStart);
+            return index === -1 ? -1 : searchStart + index;
+        };
 
-        for (i; i >= n; i--) {
-            if (inBuffer[i] !== 0x50) continue; // quick check that the byte is 'P'
-            if (inBuffer.readUInt32LE(i) === Utils.Constants.ENDSIG) {
-                // "PK\005\006"
-                endOffset = i;
-                commentEnd = i;
-                endStart = i + Utils.Constants.ENDHDR;
-                // We already found a regular signature, let's look just a bit further to check if there's any zip64 signature
-                n = i - Utils.Constants.END64HDR;
-                continue;
-            }
+        // The last END header counts, "PK\005\006"
+        const commentEnd = findBefore(ENDSIG, inBuffer.length - ENDHDR);
+        if (commentEnd === -1) throw Utils.Errors.INVALID_FORMAT();
+        let endOffset = commentEnd; // Start offset of the END header
+        let endStart = commentEnd + ENDHDR;
 
-            if (inBuffer.readUInt32LE(i) === Utils.Constants.END64SIG) {
-                // Found a zip64 signature, let's continue reading the whole zip64 record
-                n = max;
-                continue;
-            }
-
-            if (inBuffer.readUInt32LE(i) === Utils.Constants.ZIP64SIG) {
-                // Found the zip64 record, let's determine it's size
-                endOffset = i;
-                endStart = i + Utils.readBigUInt64LE(inBuffer, i + Utils.Constants.ZIP64SIZE) + Utils.Constants.ZIP64LEAD;
-                break;
-            }
+        // Tools that expect the comment to reach the end of the file skip headers where it
+        // does not, and use an earlier one instead
+        const reachesEnd = (/*Number*/ position) => position + ENDHDR + inBuffer.readUInt16LE(position + ENDCOM) === inBuffer.length;
+        if (!reachesEnd(commentEnd)) {
+            let earlier = commentEnd;
+            while (!ambiguous && (earlier = findBefore(ENDSIG, earlier - 1)) !== -1) ambiguous = reachesEnd(earlier);
         }
 
-        if (endOffset == -1) throw Utils.Errors.INVALID_FORMAT();
+        const locator = commentEnd - END64HDR;
+        if (hasSignature(locator, END64SIG)) {
+            // Found a zip64 locator, the zip64 record is directly before it
+            const position = Utils.readBigUInt64LE(inBuffer, locator + END64OFF);
+            let record = findBefore(ZIP64SIG, locator - ZIP64HDR);
+            if (position <= locator - ZIP64HDR && hasSignature(position, ZIP64SIG)) {
+                if (record !== -1 && record !== position) ambiguous = true;
+                record = position;
+            }
+            if (record !== -1) {
+                // Found the zip64 record, let's determine it's size
+                endOffset = record;
+                endStart = record + Utils.readBigUInt64LE(inBuffer, record + ZIP64SIZE) + ZIP64LEAD;
+            }
+        }
+        directoryEnd = endOffset;
 
         mainHeader.loadFromBinary(inBuffer.slice(endOffset, endStart));
         if (mainHeader.commentLength) {
-            _comment = inBuffer.slice(commentEnd + Utils.Constants.ENDHDR);
+            _comment = inBuffer.slice(commentEnd + ENDHDR);
+        }
+        if (endOffset !== commentEnd) {
+            // values that fit are in both headers and not every tool prefers the zip64 ones
+            const differs = (/*Number*/ value, /*Number*/ limit, /*Number*/ value64) => value !== limit && value !== value64;
+            const { EF_ZIP64_OR_16, EF_ZIP64_OR_32 } = Utils.Constants;
+            if (
+                differs(inBuffer.readUInt16LE(commentEnd + ENDSUB), EF_ZIP64_OR_16, mainHeader.diskEntries) ||
+                differs(inBuffer.readUInt16LE(commentEnd + ENDTOT), EF_ZIP64_OR_16, mainHeader.totalEntries) ||
+                differs(inBuffer.readUInt32LE(commentEnd + ENDSIZ), EF_ZIP64_OR_32, mainHeader.size) ||
+                differs(inBuffer.readUInt32LE(commentEnd + ENDOFF), EF_ZIP64_OR_32, mainHeader.offset)
+            ) {
+                ambiguous = true;
+            }
         }
         if (readNow) readEntries();
     }
@@ -429,6 +475,7 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
             // (Issue 64)
 
             inBuffer = outBuffer;
+            directoryEnd = mainHeader.offset + mainHeader.size;
             loadedEntries = false;
 
             return outBuffer;
@@ -510,6 +557,7 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
                     // (Issue 64)
 
                     inBuffer = outBuffer;
+                    directoryEnd = mainHeader.offset + mainHeader.size;
                     loadedEntries = false;
 
                     onSuccess(outBuffer);
