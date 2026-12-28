@@ -335,8 +335,17 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
             }
             // replace an entry for the same file, the saved archive would be rejected
             if (unusualNames.has(entry.entryName)) this.deleteEntry(unusualNames.get(entry.entryName));
+            const name = entry.entryName;
+            if (entry.isDirectory) {
+                // the folders of the loaded files are counted by their names, count it once
+                const index = findInFolder(name);
+                if (index < loadedNames.length && loadedNames[index].startsWith(name) && loadedNames[index - 1] !== name) {
+                    loadedNames.splice(index, 0, name);
+                }
+                implicitFolders.delete(name);
+            }
             entryList.push(entry);
-            entryTable[entry.entryName] = entry;
+            entryTable[name] = entry;
             mainHeader.totalEntries = entryList.length;
         },
 

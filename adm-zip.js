@@ -610,7 +610,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
         addFile: function (entryName, content, comment, attr) {
             entryName = zipnamefix(entryName);
             let entry = getEntry(entryName);
-            const update = entry != null;
+            const update = entry != null && !entry.temporary;
 
             // prepare new entry
             if (!update) {

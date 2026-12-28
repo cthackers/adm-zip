@@ -83,4 +83,26 @@ describe("implicit folders", () => {
         expect(zip.getEntry("a/b/").isDirectory).to.equal(true);
         expect(names(zip)).to.have.lengthOf(6);
     });
+
+    it("addFile gives them an entry of their own", () => {
+        const zip = sample();
+        const children = ["a/", "a/e/"].map((name) => zip.childCount(name));
+        zip.addFile("a/", Buffer.alloc(0), "comment", 0o700);
+        zip.addFile("a/e/", Buffer.alloc(0));
+        zip.addFile("a/e/", Buffer.alloc(0));
+        expect(zip.getEntryCount()).to.equal(8);
+        for (const current of [zip, new Zip(zip.toBuffer())]) {
+            expect(names(current)).to.have.members([...names(sample()), "a/", "a/e/"]);
+            expect(current.getEntry("a/").comment).to.equal("comment");
+            expect((current.getEntry("a/").attr >>> 16) & 0o777).to.equal(0o700);
+            expect(["a/", "a/e/"].map((name) => current.childCount(name))).to.eql(children);
+        }
+    });
+
+    it("addFile gives them an entry of their own after they were deleted", () => {
+        const zip = sample();
+        zip.deleteFile("a/", false);
+        zip.addFile("a/", Buffer.alloc(0));
+        expect(names(new Zip(zip.toBuffer()))).to.have.members([...names(sample()), "a/"]);
+    });
 });
