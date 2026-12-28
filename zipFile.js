@@ -11,14 +11,14 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
         _comment = Buffer.alloc(0),
         mainHeader = new Headers.MainHeader(),
         loadedEntries = false;
-    var password = null;
     // Folders that have no entry of their own but contain entries. They are created on
     // demand: a deeply nested name has thousands of parents, so creating them all up
     // front lets a tiny archive exhaust CPU and memory.
     const implicitFolders = new Map();
     const deletedFolders = new Set();
-    let loadedNames = []; // entry names as read from the archive
-    let loadedNamesSorted = false;
+    let entryNames = []; // names of all entries, except the added ones
+    let entryNamesSorted = false;
+    let addedNames = []; // sorted into entryNames when they are needed
     const unusualNames = new Map(); // files like "./a.txt", by the name they are extracted to
 
     let directoryEnd = 0; // where the central directory has to end
@@ -38,29 +38,46 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
         loadedEntries = true;
     }
 
-    // index of the first name inside the folder, the rest follow it
-    function findInFolder(/*String*/ folder) {
-        if (!loadedNamesSorted) {
-            loadedNames.sort();
-            loadedNamesSorted = true;
-        }
+    // index of the first entry name after the given one
+    function findNameAfter(/*String*/ name) {
         let low = 0;
-        let high = loadedNames.length;
+        let high = entryNames.length;
         while (low < high) {
             const mid = (low + high) >>> 1;
-            if (loadedNames[mid] <= folder) low = mid + 1;
+            if (entryNames[mid] <= name) low = mid + 1;
             else high = mid;
         }
         return low;
     }
 
+    function sortNames() {
+        if (addedNames.length > 100) {
+            entryNames = entryNames.concat(addedNames);
+            entryNamesSorted = false;
+            addedNames = [];
+        }
+        if (!entryNamesSorted) {
+            entryNames.sort();
+            entryNamesSorted = true;
+        }
+        // sorting again for a few names is slow when files are added one by one
+        for (const name of addedNames) entryNames.splice(findNameAfter(name), 0, name);
+        addedNames = [];
+    }
+
+    // index of the first name inside the folder, the rest follow it
+    function findInFolder(/*String*/ folder) {
+        sortNames();
+        return findNameAfter(folder);
+    }
+
     function getImplicitFolder(/*String*/ name) {
         if (typeof name !== "string" || !name.endsWith("/") || deletedFolders.has(name)) return null;
 
+        const index = findInFolder(name);
+        if (index === entryNames.length || !entryNames[index].startsWith(name)) return null;
         let folder = implicitFolders.get(name);
         if (!folder) {
-            const index = findInFolder(name);
-            if (index === loadedNames.length || !loadedNames[index].startsWith(name)) return null;
             folder = new ZipEntry(opts);
             folder.entryName = name;
             folder.attr = 0x10;
@@ -73,8 +90,8 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
     function countImplicitFolders(/*String*/ parent) {
         let count = 0;
         let previous = parent;
-        for (let i = findInFolder(parent); i < loadedNames.length && loadedNames[i].startsWith(parent); i++) {
-            const name = loadedNames[i];
+        for (let i = findInFolder(parent); i < entryNames.length && entryNames[i].startsWith(parent); i++) {
+            const name = entryNames[i];
             // names are sorted, so only the part that differs from the previous name
             // can contain folders that were not counted yet
             let pos = 0;
@@ -188,8 +205,9 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
         isUntrusted = false;
         implicitFolders.clear();
         deletedFolders.clear();
-        loadedNames = Object.keys(entryTable);
-        loadedNamesSorted = false;
+        entryNames = Object.keys(entryTable);
+        entryNamesSorted = false;
+        addedNames = [];
         // only now: after an error the next access has to fail again instead of using
         // the entries that were read so far
         loadedEntries = true;
@@ -317,13 +335,14 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
          * Returns a reference to the entry with the given name or null if entry is inexistent
          *
          * @param entryName
+         * @param {boolean} [implicit] - also find folders that only exist in the names of other entries
          * @return ZipEntry
          */
-        getEntry: function (/*String*/ entryName) {
+        getEntry: function (/*String*/ entryName, implicit = true) {
             if (!loadedEntries) {
                 readEntries();
             }
-            return entryTable[entryName] || getImplicitFolder(entryName);
+            return entryTable[entryName] || (implicit ? getImplicitFolder(entryName) : null);
         },
 
         /**
@@ -338,13 +357,11 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
             // replace an entry for the same file, the saved archive would be rejected
             if (unusualNames.has(entry.entryName)) this.deleteEntry(unusualNames.get(entry.entryName));
             const name = entry.entryName;
-            if (entry.isDirectory) {
-                // the folders of the loaded files are counted by their names, count it once
-                const index = findInFolder(name);
-                if (index < loadedNames.length && loadedNames[index].startsWith(name) && loadedNames[index - 1] !== name) {
-                    loadedNames.splice(index, 0, name);
-                }
-                implicitFolders.delete(name);
+            addedNames.push(name);
+            implicitFolders.delete(name);
+            // deleted folders exist again when something is added to them
+            for (let pos = name.indexOf("/"); pos !== -1 && deletedFolders.size > 0; pos = name.indexOf("/", pos + 1)) {
+                deletedFolders.delete(name.slice(0, pos + 1));
             }
             entryList.push(entry);
             entryTable[name] = entry;
@@ -356,6 +373,7 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
          *
          * If the entry is a directory, then all nested files and directories will be removed
          * @param entryName
+         * @param {boolean} [withsubfolders] - if false, the content of a directory is kept
          * @returns {void}
          */
         deleteFile: function (/*String*/ entryName, withsubfolders = true) {
@@ -372,7 +390,8 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
                 delete entryTable[name];
                 return false;
             });
-            loadedNames = loadedNames.filter((name) => !name.startsWith(entryName));
+            sortNames();
+            entryNames = entryNames.filter((name) => !name.startsWith(entryName));
             for (const name of implicitFolders.keys()) {
                 if (name.startsWith(entryName)) implicitFolders.delete(name);
             }
@@ -389,12 +408,13 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
             if (!loadedEntries) {
                 readEntries();
             }
-            deletedFolders.add(entryName);
+            if (entryName.endsWith("/")) deletedFolders.add(entryName);
             const entry = entryTable[entryName];
             const index = entryList.indexOf(entry);
             if (index >= 0) {
                 entryList.splice(index, 1);
                 delete entryTable[entryName];
+                entryNames.splice(findInFolder(entryName) - 1, 1);
                 mainHeader.totalEntries = entryList.length;
             }
         },
@@ -403,6 +423,7 @@ module.exports = function (/*Buffer|null*/ inBuffer, /** object */ options) {
          *  Iterates and returns all nested files and directories of the given entry
          *
          * @param entry
+         * @param {boolean} [subfolders] - if false, only the entry itself is returned
          * @return Array
          */
         getEntryChildren: function (/*ZipEntry*/ entry, subfolders = true) {

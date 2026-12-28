@@ -73,6 +73,33 @@ describe("deleting entries", () => {
                 expectLeft(zip, "a.txt", "dir2/z.txt", "dirt.txt");
             });
 
+            it("deleteFile deletes folders without an entry of their own", () => {
+                const zip = open();
+                zip.deleteFile("dir2/");
+                zip.deleteFile("dir/sub/");
+                expectLeft(zip, "a.txt", "dir/", "dir/x.txt", "dirt.txt");
+            });
+
+            it("deleteFile deletes files that were added to a deleted folder", () => {
+                for (const folder of ["dir/", "dir2/"]) {
+                    for (const withsubfolders of [true, false]) {
+                        const zip = open();
+                        zip.deleteFile(folder, withsubfolders);
+                        zip.addFile(folder + "deep/new.txt", Buffer.from("new"));
+                        zip.deleteFile(folder);
+                        expectLeft(zip, ...ALL.filter((name) => !name.startsWith(folder)));
+                    }
+                }
+            });
+
+            it("folders without an entry are gone with their last file", () => {
+                const zip = open();
+                expect(zip.getEntry("dir2/").isDirectory).to.equal(true);
+                zip.deleteFile("dir2/z.txt");
+                expect(zip.getEntry("dir2/")).to.equal(null);
+                expect(zip.getEntry("dir/sub/").isDirectory).to.equal(true);
+            });
+
             it("deleteFile without subfolders and deleteEntry keep the content of a folder", () => {
                 for (const remove of [(zip) => zip.deleteFile("dir/", false), (zip) => zip.deleteEntry("dir/")]) {
                     const zip = open();

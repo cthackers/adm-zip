@@ -70,6 +70,15 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
         return Utils.crc32(data) === expectedCrc;
     }
 
+    function getDecryptedData(/*String, Buffer*/ pass) {
+        const data = getCompressedDataFromZip();
+        if (!data.length || !_centralHeader.encrypted) return data;
+        if ("string" !== typeof pass && !Buffer.isBuffer(pass)) {
+            throw Utils.Errors.INVALID_PASS_PARAM();
+        }
+        return Methods.ZipCrypto.decrypt(data, _centralHeader, pass);
+    }
+
     function decompress(/*Boolean*/ async, /*Function*/ callback, /*String, Buffer*/ pass) {
         if (typeof callback === "undefined" && typeof async === "string") {
             pass = async;
@@ -84,14 +93,7 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
 
         var compressedData;
         try {
-            compressedData = getCompressedDataFromZip();
-
-            if (compressedData.length && _centralHeader.encrypted) {
-                if ("string" !== typeof pass && !Buffer.isBuffer(pass)) {
-                    throw Utils.Errors.INVALID_PASS_PARAM();
-                }
-                compressedData = Methods.ZipCrypto.decrypt(compressedData, _centralHeader, pass);
-            }
+            compressedData = getDecryptedData(pass);
         } catch (err) {
             // These synchronous parse/setup steps run before any callback fires.
             // In async mode a malformed local header (e.g. a bad LOC offset) would
@@ -434,7 +436,6 @@ module.exports = function (/** object */ options, /*Buffer*/ input) {
             addpos += _entryName.length;
             // 2.3 add extra field
             _extralocal.copy(localHeader, addpos);
-            addpos += _extralocal.length;
 
             return localHeader;
         },

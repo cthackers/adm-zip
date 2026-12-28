@@ -443,7 +443,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
             localPath = pth.normalize(localPath);
 
             var self = this;
-            filetools.fs.open(localPath, "r", function (err) {
+            filetools.fs.stat(localPath, function (err) {
                 if (err && err.code === "ENOENT") {
                     callback(undefined, Utils.Errors.FILE_NOT_FOUND(localPath));
                 } else if (err) {
@@ -535,7 +535,7 @@ module.exports = function (/**String*/ input, /** object */ options) {
             const relPathFix = (entry) => pth.join(zipPath, namefix(relativePath(localPath, entry)));
             const fileNameFix = (entry) => pth.win32.basename(pth.win32.normalize(namefix(entry)));
 
-            filetools.fs.open(localPath, "r", function (err) {
+            filetools.fs.stat(localPath, function (err) {
                 if (err && err.code === "ENOENT") {
                     // callback is (err, done); errors belong in the first argument,
                     // otherwise addLocalFolderPromise treats the error as "done" and
@@ -604,8 +604,8 @@ module.exports = function (/**String*/ input, /** object */ options) {
          */
         addFile: function (entryName, content, comment, attr) {
             entryName = zipnamefix(entryName);
-            let entry = getEntry(entryName);
-            const update = entry != null && !entry.temporary;
+            let entry = _zip.getEntry(entryName, false);
+            const update = entry != null;
 
             // prepare new entry
             if (!update) {

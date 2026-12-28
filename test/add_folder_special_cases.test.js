@@ -51,6 +51,22 @@ describe("adding folders", () => {
         });
     }
 
+    // Linux only: it lists the open files of the process
+    (fs.existsSync("/proc/self/fd") ? it : it.skip)("the folder is not left open", async () => {
+        const isOpen = () =>
+            fs.readdirSync("/proc/self/fd").some((fd) => {
+                try {
+                    return fs.readlinkSync("/proc/self/fd/" + fd).startsWith(fs.realpathSync(dir));
+                } catch (e) {
+                    return false; // closed in the meantime
+                }
+            });
+        for (const [method, add] of Object.entries(methods)) {
+            await add(new Zip());
+            expect(isOpen(), method).to.equal(false);
+        }
+    });
+
     describe("addLocalFolderAsync reports errors once", () => {
         const failing = (method) => {
             const error = new Error("EACCES: permission denied");
